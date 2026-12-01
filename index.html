@@ -2,51 +2,85 @@
 <html lang="pt-PT">
 <head>
   <meta charset="utf-8">
-  <!-- viewport-fit=cover deixa a app ocupar o ecrã todo do iPhone (incluindo a zona do "notch") -->
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <title>Treino</title>
-  <meta name="description" content="Plano de treino com registo de séries e progressão automática.">
-  <meta name="theme-color" content="#0f1115">
+  <meta name="description" content="Plano de treino com planos de 4 semanas, registo de séries e progressão automática.">
+  <meta name="theme-color" content="#f6f2ea">
 
-  <!-- Manifest: diz ao browser o nome, ícones e cores da app instalável -->
   <link rel="manifest" href="manifest.webmanifest">
-
-  <!-- Específico do iPhone (o Safari ainda usa estas tags) -->
+  <!-- iPhone: ícone e modo "app" quando é adicionada ao ecrã principal -->
   <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="mobile-web-app-capable" content="yes">
-  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-status-bar-style" content="default">
   <meta name="apple-mobile-web-app-title" content="Treino">
-
   <link rel="icon" type="image/png" href="icons/icon-192.png">
   <link rel="stylesheet" href="style.css">
 </head>
 <body>
   <header class="topbar">
-    <h1 id="titulo">Treino</h1>
-    <p id="subtitulo" class="sub"></p>
+    <!-- Dragão em linha: ilustração SVG original, desenhada à mão em código -->
+    <svg class="dragon" viewBox="0 0 360 90" aria-hidden="true">
+      <g fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <!-- cauda -->
+        <path d="M14 62 Q2 60 6 50 M14 62 Q4 68 9 75 M14 62 Q6 62 3 58"/>
+        <!-- corpo (costas e barriga) -->
+        <path d="M14 62 C42 20 72 20 102 50 S162 82 192 50 S250 18 282 40"/>
+        <path d="M18 68 C46 30 74 30 102 60 S162 92 194 60 S250 30 280 50"/>
+        <!-- escamas da barriga -->
+        <path d="M40 46 l3 5 M54 38 l2 6 M70 37 l1 6 M86 42 l-1 6 M120 66 l-1 6 M136 72 l0 6 M152 74 l1 6 M170 70 l2 5 M210 40 l2 5 M226 32 l1 6 M242 30 l0 6 M258 33 l-1 6" stroke-width="1.1" opacity=".7"/>
+        <!-- espinhos -->
+        <path d="M44 32 l2 -8 l5 6 M64 25 l3 -8 l4 7 M84 30 l5 -7 l3 8 M150 70 l1 -8 l5 6 M232 23 l2 -8 l5 6 M252 24 l4 -7 l3 8" stroke-width="1.2"/>
+        <!-- patas com garras -->
+        <path d="M96 58 Q90 70 97 77 l-5 3 M97 77 l0 5 M97 77 l5 3"/>
+        <path d="M188 60 Q184 72 191 78 l-5 3 M191 78 l0 5 M191 78 l5 3"/>
+        <path d="M250 32 Q246 22 252 16 l-4 -3 M252 16 l1 -5 M252 16 l5 -2"/>
+        <!-- cabeça -->
+        <path d="M282 40 Q294 30 306 32 L324 36 Q332 39 327 45 L315 46 Q321 50 317 55 L301 53 Q290 55 280 50"/>
+        <path d="M296 32 Q298 20 290 13 M303 31 Q310 20 305 11"/>
+        <path d="M322 41 C342 34 350 47 342 53 M318 51 C337 58 332 70 344 73" stroke-width="1.2"/>
+        <circle cx="305" cy="38" r="1.7" fill="currentColor" stroke="none"/>
+      </g>
+      <!-- flores de cerejeira -->
+      <g fill="#f2b8c6"><circle cx="128" cy="22" r="3"/><circle cx="134" cy="18" r="2"/><circle cx="214" cy="80" r="2.6"/></g>
+    </svg>
+    <div class="topbar-text">
+      <h1 id="titulo">Treino</h1>
+      <p id="subtitulo" class="sub"></p>
+      <p id="planinfo" class="planinfo"></p>
+    </div>
   </header>
 
-  <!-- Cada separador é uma <section>; o JavaScript mostra só a ativa -->
   <main>
     <section id="view-treino" class="view"></section>
     <section id="view-progresso" class="view" hidden></section>
     <section id="view-plano" class="view" hidden></section>
   </main>
 
+  <!-- Temporizador de descanso (aparece ao marcar uma série) -->
+  <div id="timer" class="timer" hidden>
+    <svg viewBox="0 0 36 36" class="timer-ring"><circle cx="18" cy="18" r="15.5" class="bg"/><circle cx="18" cy="18" r="15.5" class="fg" id="timer-arc"/></svg>
+    <div class="timer-text"><b id="timer-left">1:30</b><span id="timer-label">Descanso</span></div>
+    <button data-timer="minus" aria-label="Menos 15 segundos">−15</button>
+    <button data-timer="plus" aria-label="Mais 15 segundos">+15</button>
+    <button data-timer="stop" aria-label="Parar">✕</button>
+  </div>
+
   <nav class="tabbar" aria-label="Separadores">
-    <button data-tab="treino" class="active"><span class="ico">🏋️</span>Treino</button>
-    <button data-tab="progresso"><span class="ico">📈</span>Progresso</button>
-    <button data-tab="plano"><span class="ico">📝</span>Plano</button>
+    <button data-tab="treino" class="active">
+      <svg viewBox="0 0 24 24"><path d="M3 10v4M6 7v10M18 7v10M21 10v4M6 12h12"/></svg>Treino</button>
+    <button data-tab="progresso">
+      <svg viewBox="0 0 24 24"><path d="M4 19h16M6 15l4-5 4 3 5-7"/></svg>Progresso</button>
+    <button data-tab="plano">
+      <svg viewBox="0 0 24 24"><path d="M6 4h9l3 3v13H6zM9 10h6M9 14h6M9 18h4"/></svg>Plano</button>
   </nav>
 
+  <div id="modal" class="modal" hidden><div class="sheet" id="modal-body"></div></div>
+  <div id="petals" aria-hidden="true"></div>
   <div id="toast" role="status" aria-live="polite"></div>
-
-  <!-- Input escondido usado pelo botão "Importar backup" -->
   <input type="file" id="ficheiro-import" accept="application/json,.json" hidden>
 
-  <!-- data.js tem o plano inicial; app.js tem toda a lógica -->
-  <script src="data.js"></script>
+  <script src="library.js"></script>
   <script src="app.js"></script>
 </body>
 </html>

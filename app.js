@@ -1,117 +1,234 @@
 'use strict';
 // =====================================================================
-// Plano de Treino — toda a lógica da app.
+// Plano de Treino v2 — toda a lógica da app.
 //
-// Ideia geral:
 //   1. Todos os dados vivem num único objeto `db`, guardado no
-//      localStorage do telemóvel (função save()).
-//   2. Cada separador tem uma função render...() que gera o HTML a partir
-//      do `db`. Quando algo muda, guardamos e voltamos a desenhar.
-//   3. Os cliques e as escritas são apanhados por "event delegation":
-//      um só listener no <main> que olha para os atributos data-*.
+//      localStorage (chave planoTreino.v2). Os dados da versão 1 são
+//      migrados automaticamente na primeira abertura.
+//   2. O plano muda de 4 em 4 semanas. Cada plano é GERADO a partir da
+//      biblioteca (library.js) seguindo "moldes" por dia (TEMPLATES).
+//   3. Cada separador tem uma função render...() que desenha o HTML a
+//      partir do `db`. Um listener por tipo de evento trata dos toques.
 // =====================================================================
 
-const STORAGE_KEY = 'planoTreino.v1';
+const STORAGE_KEY = 'planoTreino.v2';
+const OLD_KEY = 'planoTreino.v1';
 const DIAS = ['Domingo', 'Segunda', 'Terça', 'Quarta', 'Quinta', 'Sexta', 'Sábado'];
 const DIAS_CURTOS = ['Dom', 'Seg', 'Ter', 'Qua', 'Qui', 'Sex', 'Sáb'];
-const ORDEM_DIAS = [1, 2, 3, 4, 5, 6, 0]; // a semana começa à Segunda
+const ORDEM_DIAS = [1, 2, 3, 4, 5, 6, 0];
+const DAY_NAMES = { 1: 'Upper', 2: 'Lower', 3: 'Push', 4: 'Pull', 5: 'Legs' };
+const WEEKS_PER_PLAN = 4;
+const BANNED = /thrust|bridge|hip raise/i; // nunca elevações de glúteos
+const IMG_BASE = 'https://raw.githubusercontent.com/yuhonas/free-exercise-db/main/exercises/';
+
+const ROLES = {
+  forca: { label: 'Força', cls: 'role-forca' },
+  hiper: { label: 'Hipertrofia', cls: 'role-hiper' },
+  volume: { label: 'Volume', cls: 'role-volume' },
+};
+
+const MUSCLE_PT = {
+  chest: 'Peito', shoulders: 'Ombros', rear: 'Deltoide posterior', biceps: 'Bíceps', triceps: 'Tríceps',
+  forearms: 'Antebraços', abs: 'Abdominais', obliques: 'Oblíquos', quads: 'Quadríceps', adductors: 'Adutores',
+  abductors: 'Abdutores', hamstrings: 'Isquiotibiais', glutes: 'Glúteos', calves: 'Gémeos', lats: 'Dorsais',
+  traps: 'Trapézio', upperback: 'Costas', lowerback: 'Lombar', neck: 'Pescoço',
+};
 
 // ---------------------------------------------------------------------
-// 1. Datas (sempre em hora local, no formato AAAA-MM-DD)
+// MOLDES DOS TREINOS: ordem pesado → leve.
+//   Upper e Lower: ênfase em força (2 exercícios de força, 4 séries).
+//   Push, Pull e Legs: ênfase em hipertrofia e volume.
+//   Cada treino: 5–6 exercícios e 15–18 séries (≈45–50 min).
+// ---------------------------------------------------------------------
+const T = (role, groups, sets, reps) => ({ role, groups, sets, reps });
+const TEMPLATES = {
+  1: [ // Upper — 18 séries
+    T('forca', ['press_heavy'], 4, [5, 8]),
+    T('forca', ['row_heavy', 'vpull_heavy'], 4, [5, 8]),
+    T('hiper', ['shoulder_press'], 3, [8, 12]),
+    T('hiper', ['vpull', 'row'], 3, [8, 12]),
+    T('volume', ['biceps', 'biceps2'], 2, [12, 15]),
+    T('volume', ['triceps'], 2, [12, 15]),
+  ],
+  2: [ // Lower — 18 séries
+    T('forca', ['squat_heavy'], 4, [5, 8]),
+    T('forca', ['hinge'], 4, [5, 8]),
+    T('hiper', ['quad_hyp'], 3, [8, 12]),
+    T('hiper', ['ham'], 3, [8, 12]),
+    T('volume', ['abs'], 2, [12, 15]),
+    T('volume', ['obliques'], 2, [12, 15]),
+  ],
+  3: [ // Push — 17 séries
+    T('forca', ['press_heavy'], 3, [5, 8]),
+    T('hiper', ['chest_hyp'], 3, [8, 12]),
+    T('hiper', ['shoulder_press'], 3, [8, 12]),
+    T('volume', ['lateral'], 3, [12, 15]),
+    T('volume', ['triceps'], 3, [12, 15]),
+    T('volume', ['triceps'], 2, [12, 15]),
+  ],
+  4: [ // Pull — 17 séries
+    T('forca', ['vpull_heavy'], 3, [5, 8]),
+    T('hiper', ['row'], 3, [8, 12]),
+    T('hiper', ['vpull', 'lat_iso'], 3, [8, 12]),
+    T('volume', ['rear_delt'], 3, [12, 15]),
+    T('volume', ['biceps'], 3, [12, 15]),
+    T('volume', ['biceps2'], 2, [12, 15]),
+  ],
+  5: [ // Legs — 16 séries
+    T('forca', ['squat_heavy'], 3, [5, 8]),
+    T('hiper', ['ham', 'hinge'], 3, [8, 12]),
+    T('hiper', ['quad_hyp'], 3, [8, 12]),
+    T('volume', ['calves'], 3, [12, 15]),
+    T('volume', ['abs'], 2, [12, 15]),
+    T('volume', ['obliques'], 2, [12, 15]),
+  ],
+};
+
+// ---------------------------------------------------------------------
+// Utilitários: datas (hora local, AAAA-MM-DD) e números
 // ---------------------------------------------------------------------
 const pad = (n) => String(n).padStart(2, '0');
 const isoDate = (d) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
 const parseDate = (s) => { const [y, m, d] = s.split('-').map(Number); return new Date(y, m - 1, d); };
 const todayIso = () => isoDate(new Date());
-
 function mondayOf(date) {
   const d = new Date(date.getFullYear(), date.getMonth(), date.getDate());
-  d.setDate(d.getDate() - ((d.getDay() + 6) % 7)); // recua até Segunda
+  d.setDate(d.getDate() - ((d.getDay() + 6) % 7));
   return d;
 }
-function fmtDate(iso, withWeekday = true) {
+const addDays = (iso, n) => { const d = parseDate(iso); d.setDate(d.getDate() + n); return isoDate(d); };
+const MESES = ['jan', 'fev', 'mar', 'abr', 'mai', 'jun', 'jul', 'ago', 'set', 'out', 'nov', 'dez'];
+function fmtDate(iso, withWeekday = false) {
   const d = parseDate(iso);
-  const opts = withWeekday ? { weekday: 'short', day: 'numeric', month: 'short' } : { day: 'numeric', month: 'short' };
-  return d.toLocaleDateString('pt-PT', opts);
+  return `${withWeekday ? DIAS_CURTOS[d.getDay()] + ', ' : ''}${d.getDate()} ${MESES[d.getMonth()]}`;
 }
-
-// ---------------------------------------------------------------------
-// 2. Números (peso com vírgula, como em Portugal)
-// ---------------------------------------------------------------------
 const num = (v) => { const n = parseFloat(String(v).replace(',', '.')); return Number.isFinite(n) ? n : null; };
-const round05 = (n) => Math.round(n * 2) / 2; // arredonda a 0,5 kg
+const round05 = (n) => Math.round(n * 2) / 2;
 const fmtKg = (n) => (n ?? 0).toLocaleString('pt-PT', { maximumFractionDigits: 2 });
-const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
-const clone = (o) => JSON.parse(JSON.stringify(o));
+const kgStr = (n) => String(n).replace('.', ',');
+const fmtSec = (s) => `${Math.floor(s / 60)}:${pad(Math.max(0, Math.round(s % 60)))}`;
+const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
+const pick = (arr) => arr[Math.floor(Math.random() * arr.length)];
+const LIB = Object.fromEntries(LIBRARY.map((e) => [e.name, e]));
+const imgUrl = (ex, frame = 0) => (ex && ex.img ? `${IMG_BASE}${ex.img}/${frame}.jpg` : '');
 
 // ---------------------------------------------------------------------
-// 3. Guardar e carregar dados (localStorage)
+// 1. Guardar, carregar e MIGRAR dados
 // ---------------------------------------------------------------------
 function freshDb() {
   return {
-    version: 1,
-    plan: clone(DEFAULT_PLAN),
+    version: 2,
     settings: {
-      startDate: isoDate(mondayOf(new Date())), // Segunda-feira da semana 1
-      rotationWeeks: 2,  // alternativas rodam a cada 2 semanas
-      deloadEvery: 8,    // semana leve a cada 8 semanas
-      increment: 2.5,    // quanto subir o peso (kg)
+      startDate: isoDate(mondayOf(new Date())), // Segunda-feira da semana 1 do plano 1
+      increment: 2.5,
+      barWeight: 20,
+      smithWeight: 15,
+      rest: { forca: 150, hiper: 90, volume: 60 },
+      sound: true,
     },
-    exercises: {}, // estado por exercício/variante: { next, below, hint }
+    plans: {},     // { 0: {n, start, days:{1:[slots],...}}, 1: ... }
+    exercises: {}, // estado por exercício: { next, below, hint }
+    notes: {},     // notas por exercício
     sessions: [],  // treinos terminados
-    drafts: {},    // treinos em curso (ainda não terminados)
+    drafts: {},    // treinos em curso
   };
+}
+
+function withDefaults(d) {
+  const base = freshDb();
+  return {
+    ...base, ...d,
+    settings: { ...base.settings, ...(d.settings || {}), rest: { ...base.settings.rest, ...((d.settings || {}).rest || {}) } },
+  };
+}
+
+// Migração da versão 1: mantém histórico, pesos sugeridos e incremento.
+// A chave antiga NÃO é apagada (fica como cópia de segurança).
+function migrateV1(old) {
+  const db = freshDb();
+  db.sessions = (old.sessions || []).map((s) => ({ ...s, plan: 0, entries: (s.entries || []).map((e) => ({ ...e })) }));
+  db.exercises = old.exercises || {};
+  if (old.settings && num(old.settings.increment)) db.settings.increment = num(old.settings.increment);
+  // Treinos por terminar na v1 também passam para o histórico
+  for (const d of Object.values(old.drafts || {})) {
+    const entries = (d.entries || []).map((e) => ({
+      exercise: e.exercise, sets: e.sets.filter((s) => s.done).map((s) => ({ w: num(s.w) ?? 0, r: num(s.r) ?? 0 })),
+    })).filter((e) => e.sets.length);
+    if (entries.length) db.sessions.push({ id: uid(), date: d.date, dow: d.dow, dayName: DAY_NAMES[d.dow] || '', plan: 0, entries, changes: [], prs: [] });
+  }
+  db.sessions.sort((a, b) => a.date.localeCompare(b.date));
+  db.migratedFromV1 = todayIso();
+  return db;
 }
 
 function load() {
   try {
     const raw = localStorage.getItem(STORAGE_KEY);
-    if (raw) {
-      const d = JSON.parse(raw);
-      const base = freshDb();
-      return { ...base, ...d, settings: { ...base.settings, ...(d.settings || {}) } };
-    }
-  } catch (e) { console.warn('Não foi possível ler os dados', e); }
+    if (raw) return withDefaults(JSON.parse(raw));
+    const old = localStorage.getItem(OLD_KEY);
+    if (old) { const m = migrateV1(JSON.parse(old)); localStorage.setItem(STORAGE_KEY, JSON.stringify(m)); return m; }
+  } catch (e) { console.warn('Erro a ler dados', e); }
   return freshDb();
 }
-
 function save() {
   try { localStorage.setItem(STORAGE_KEY, JSON.stringify(db)); }
-  catch (e) { toast('⚠️ Não foi possível guardar (memória cheia?)'); }
+  catch (e) { toast('⚠️ Não foi possível guardar'); }
 }
-
 let db = load();
 
 // ---------------------------------------------------------------------
-// 4. Regras do plano: semana atual, rotação de variantes, semana leve
+// 2. Semanas e planos
 // ---------------------------------------------------------------------
-// Número da semana desde o início do ciclo (0 = primeira semana)
 function weekIndex(iso = todayIso()) {
   const diff = Math.round((mondayOf(parseDate(iso)) - parseDate(db.settings.startDate)) / 864e5);
   return Math.max(0, Math.floor(diff / 7));
 }
-// A semana 8, 16, 24... é leve
-function isDeload(iso = todayIso()) {
-  const every = Number(db.settings.deloadEvery) || 0;
-  return every > 0 && (weekIndex(iso) + 1) % every === 0;
-}
-// Que variante usar hoje? Os fixos usam sempre a primeira.
-function variantIndex(slot, iso = todayIso()) {
-  if (slot.fixed || slot.variants.length < 2) return 0;
-  const rw = Math.max(1, Number(db.settings.rotationWeeks) || 2);
-  return Math.floor(weekIndex(iso) / rw) % slot.variants.length;
-}
-function weeksToRotation(iso = todayIso()) {
-  const rw = Math.max(1, Number(db.settings.rotationWeeks) || 2);
-  return rw - (weekIndex(iso) % rw);
-}
-function plannedSets(slot, iso) {
-  return isDeload(iso) ? Math.max(1, slot.sets - 1) : slot.sets; // semana leve: menos 1 série
-}
-const isRestDay = (dow) => !db.plan.days[dow] || db.plan.days[dow].exercises.length === 0;
+const planIndex = (iso = todayIso()) => Math.floor(weekIndex(iso) / WEEKS_PER_PLAN);
+const weekInPlan = (iso = todayIso()) => (weekIndex(iso) % WEEKS_PER_PLAN) + 1;
+const planStart = (idx) => addDays(db.settings.startDate, idx * WEEKS_PER_PLAN * 7);
+const planNames = (plan) => (plan ? Object.values(plan.days).flat().map((s) => s.name) : []);
 
-// Última vez que fiz este exercício (procura do treino mais recente para trás)
+// GERADOR: escolhe exercícios para cada vaga dos moldes, sem repetir
+// nenhum exercício do plano anterior nem repetir dentro do mesmo plano.
+function generatePlan(idx, avoid = []) {
+  const exclude = new Set(planNames(db.plans[idx - 1]));
+  const soft = new Set(avoid); // ao "Gerar outro plano", tenta fugir também ao atual
+  const used = new Set();
+  const days = {};
+  for (const dow of [1, 2, 3, 4, 5]) {
+    days[dow] = TEMPLATES[dow].map((t) => {
+      const pool = LIBRARY.filter((e) => !BANNED.test(e.name) && t.groups.some((g) => e.groups.includes(g)));
+      const tries = [
+        (e) => !used.has(e.name) && !exclude.has(e.name) && !soft.has(e.name),
+        (e) => !used.has(e.name) && !exclude.has(e.name),
+        (e) => !used.has(e.name),
+        () => true,
+      ];
+      let cands = [];
+      for (const f of tries) { cands = pool.filter(f); if (cands.length) break; }
+      const ex = pick(cands);
+      used.add(ex.name);
+      return { id: uid(), name: ex.name, role: t.role, sets: t.sets, repMin: t.reps[0], repMax: t.reps[1] };
+    });
+  }
+  return { n: idx + 1, start: planStart(idx), days, createdAt: todayIso() };
+}
+
+// Devolve o plano de um índice, gerando-o (e os anteriores) se faltar
+function getPlan(idx) {
+  if (!db.plans[idx]) {
+    let first = idx;
+    while (first > 0 && !db.plans[first - 1] && idx - first < 2) first--; // garante o anterior para não repetir
+    for (let i = first; i <= idx; i++) if (!db.plans[i]) db.plans[i] = generatePlan(i);
+    save();
+  }
+  return db.plans[idx];
+}
+const isRestDay = (dow) => !TEMPLATES[dow];
+const daySlots = (dow, iso = todayIso()) => (isRestDay(dow) ? [] : getPlan(planIndex(iso)).days[dow] || []);
+
+// Histórico por exercício (procura pelo nome, em todos os planos)
 function lastPerformance(name) {
   for (let i = db.sessions.length - 1; i >= 0; i--) {
     const e = db.sessions[i].entries.find((x) => x.exercise === name);
@@ -119,29 +236,46 @@ function lastPerformance(name) {
   }
   return null;
 }
+function bestOf(name, beforeIdx = db.sessions.length) {
+  let w = null, e1 = null, r0 = null;
+  for (let i = 0; i < beforeIdx; i++) {
+    const e = db.sessions[i].entries.find((x) => x.exercise === name);
+    if (!e) continue;
+    for (const s of e.sets) {
+      w = Math.max(w ?? 0, s.w);
+      e1 = Math.max(e1 ?? 0, s.w * (1 + s.r / 30));
+      if (s.w === 0) r0 = Math.max(r0 ?? 0, s.r);
+    }
+  }
+  return { w, e1, r0 };
+}
+
+// Sequência de semanas seguidas com pelo menos um treino
+function weekStreak() {
+  const weeks = new Set(db.sessions.map((s) => isoDate(mondayOf(parseDate(s.date)))));
+  let cur = mondayOf(new Date());
+  if (!weeks.has(isoDate(cur))) cur.setDate(cur.getDate() - 7); // a semana atual ainda pode vir
+  let n = 0;
+  while (weeks.has(isoDate(cur))) { n++; cur.setDate(cur.getDate() - 7); }
+  return n;
+}
 
 // ---------------------------------------------------------------------
-// 5. Treino em curso ("rascunho"). É guardado a cada toque, por isso
-//    não se perde nada se a app fechar a meio do treino.
+// 3. Treino em curso (rascunho guardado a cada toque)
 // ---------------------------------------------------------------------
 const draftKey = (iso, dow) => `${iso}|${dow}`;
-
 function getDraft(iso, dow) {
   const key = draftKey(iso, dow);
   const draft = db.drafts[key] || { date: iso, dow, entries: [] };
-  const day = db.plan.days[dow];
-  // Garante que há uma entrada por exercício do plano (o plano pode ter mudado)
-  draft.entries = day.exercises.map((slot) => {
-    const existing = draft.entries.find((e) => e.slotId === slot.id);
-    if (existing) return existing;
-    const name = slot.variants[variantIndex(slot, iso)];
-    const st = db.exercises[name] || {};
-    const last = lastPerformance(name);
+  draft.entries = daySlots(dow, iso).map((slot) => {
+    const ex = draft.entries.find((e) => e.slotId === slot.id && e.exercise === slot.name);
+    if (ex && ex.sets.length === slot.sets) return ex;
+    const st = db.exercises[slot.name] || {};
+    const last = lastPerformance(slot.name);
     const startW = st.next ?? (last ? Math.max(...last.sets.map((s) => s.w || 0)) : '');
     return {
-      slotId: slot.id,
-      exercise: name,
-      sets: Array.from({ length: plannedSets(slot, iso) }, () => ({ w: startW === '' ? '' : String(startW).replace('.', ','), r: '', done: false })),
+      slotId: slot.id, exercise: slot.name,
+      sets: Array.from({ length: slot.sets }, () => ({ w: startW === '' ? '' : kgStr(startW), r: '', done: false })),
     };
   });
   db.drafts[key] = draft;
@@ -149,60 +283,56 @@ function getDraft(iso, dow) {
 }
 
 // ---------------------------------------------------------------------
-// 6. Terminar treino + PROGRESSÃO AUTOMÁTICA
-//    - Máximo de reps em todas as séries  → sugere subir o peso
-//    - Abaixo do mínimo 2 vezes seguidas  → baixa 10%
-//    - Semana leve                         → não mexe na progressão
+// 4. Terminar treino: progressão automática + recordes pessoais
 // ---------------------------------------------------------------------
 function finishWorkout(draft) {
-  const day = db.plan.days[draft.dow];
-  const deload = isDeload(draft.date);
+  const slots = daySlots(draft.dow, draft.date);
   const inc = num(db.settings.increment) || 2.5;
-  const changes = [];
+  const changes = [], prs = [], entries = [];
 
-  const entries = [];
   for (const e of draft.entries) {
-    const slot = day.exercises.find((s) => s.id === e.slotId);
+    const slot = slots.find((s) => s.id === e.slotId);
     const sets = e.sets.filter((s) => s.done).map((s) => ({ w: num(s.w) ?? 0, r: num(s.r) ?? 0 }));
-    if (!slot || sets.length === 0) continue; // exercício não feito: ignora
-    entries.push({ slotId: e.slotId, exercise: e.exercise, repMin: slot.repMin, repMax: slot.repMax, planned: e.sets.length, sets });
+    if (!slot || !sets.length) continue;
+    entries.push({ slotId: e.slotId, exercise: e.exercise, role: slot.role, repMin: slot.repMin, repMax: slot.repMax, planned: e.sets.length, sets });
   }
-  if (entries.length === 0) return null;
+  if (!entries.length) return null;
 
-  if (!deload) {
-    for (const e of entries) {
-      const st = (db.exercises[e.exercise] ||= { below: 0 });
-      const w = Math.max(...e.sets.map((s) => s.w));
-      const allMax = e.sets.length >= e.planned && e.sets.every((s) => s.r >= e.repMax);
-      const anyBelow = e.sets.some((s) => s.r < e.repMin);
+  for (const e of entries) {
+    // Recordes: compara com tudo o que está para trás
+    const prev = bestOf(e.exercise);
+    const w = Math.max(...e.sets.map((s) => s.w));
+    const e1 = Math.max(...e.sets.map((s) => s.w * (1 + s.r / 30)));
+    if (prev.w !== null) {
+      if (w > 0 && w > prev.w) prs.push(`${e.exercise}: ${fmtKg(w)} kg (antes ${fmtKg(prev.w)} kg)`);
+      else if (w > 0 && e1 > prev.e1 + 0.01) prs.push(`${e.exercise}: 1RM estimado ${fmtKg(Math.round(e1 * 10) / 10)} kg`);
+      else if (w === 0 && prev.r0 !== null && Math.max(...e.sets.map((s) => s.r)) > prev.r0) prs.push(`${e.exercise}: ${Math.max(...e.sets.map((s) => s.r))} repetições`);
+    }
 
-      if (allMax) {
-        st.next = round05(w + inc);
-        st.below = 0;
-        st.hint = { type: 'up', text: `Chegaste ao máximo (${e.repMax} reps) em todas as séries. Sobe para ${fmtKg(st.next)} kg.` };
-        changes.push(`⬆️ ${e.exercise}: sobe para ${fmtKg(st.next)} kg`);
-      } else if (anyBelow) {
-        st.below = (st.below || 0) + 1;
-        if (st.below >= 2) {
-          st.next = round05(w * 0.9);
-          st.below = 0;
-          st.hint = { type: 'down', text: `Abaixo de ${e.repMin} reps duas vezes seguidas. Peso baixado 10% para ${fmtKg(st.next)} kg.` };
-          changes.push(`⬇️ ${e.exercise}: baixa para ${fmtKg(st.next)} kg`);
-        } else {
-          st.next = w;
-          st.hint = { type: 'warn', text: `Ficaste abaixo de ${e.repMin} reps. Se voltar a acontecer, o peso baixa 10%.` };
-        }
+    // Progressão
+    const st = (db.exercises[e.exercise] ||= { below: 0 });
+    const allMax = e.sets.length >= e.planned && e.sets.every((s) => s.r >= e.repMax);
+    const anyBelow = e.sets.some((s) => s.r < e.repMin);
+    if (allMax) {
+      st.next = round05(w + inc); st.below = 0;
+      st.hint = { type: 'up', text: `Chegaste ao máximo (${e.repMax} reps) em todas as séries. Sobe para ${fmtKg(st.next)} kg.` };
+      changes.push(`↑ ${e.exercise}: ${fmtKg(st.next)} kg`);
+    } else if (anyBelow) {
+      st.below = (st.below || 0) + 1;
+      if (st.below >= 2) {
+        st.next = round05(w * 0.9); st.below = 0;
+        st.hint = { type: 'down', text: `Abaixo de ${e.repMin} reps duas vezes seguidas. Peso baixado 10% para ${fmtKg(st.next)} kg.` };
+        changes.push(`↓ ${e.exercise}: ${fmtKg(st.next)} kg`);
       } else {
         st.next = w;
-        st.below = 0;
-        st.hint = null;
+        st.hint = { type: 'warn', text: `Ficaste abaixo de ${e.repMin} reps. Se voltar a acontecer, o peso baixa 10%.` };
       }
-    }
+    } else { st.next = w; st.below = 0; st.hint = null; }
   }
 
   const session = {
-    id: uid(), date: draft.date, dow: draft.dow, dayName: day.name,
-    week: weekIndex(draft.date) + 1, deload, entries, changes,
+    id: uid(), date: draft.date, dow: draft.dow, dayName: DAY_NAMES[draft.dow],
+    plan: planIndex(draft.date) + 1, week: weekInPlan(draft.date), entries, changes, prs,
   };
   db.sessions.push(session);
   db.sessions.sort((a, b) => a.date.localeCompare(b.date));
@@ -211,41 +341,39 @@ function finishWorkout(draft) {
   return session;
 }
 
-// Rascunhos de dias anteriores com séries feitas são guardados automaticamente
-// (para o caso de te esqueceres de carregar em "Terminar treino").
 function autoFinishOldDrafts() {
   const today = todayIso();
   for (const [key, d] of Object.entries(db.drafts)) {
     if (d.date >= today) continue;
-    if (d.entries.some((e) => e.sets.some((s) => s.done)) && db.plan.days[d.dow]) finishWorkout(d);
+    if (d.entries.some((e) => e.sets.some((s) => s.done)) && !isRestDay(d.dow)) finishWorkout(d);
     delete db.drafts[key];
   }
   save();
 }
 
 // ---------------------------------------------------------------------
-// 7. Estado da interface (não é guardado)
+// 5. Interface: estado, toast, cabeçalho
 // ---------------------------------------------------------------------
-const ui = {
-  tab: 'treino',
-  dow: new Date().getDay(), // abre logo no treino de hoje
-  chooseOnRest: false,      // ao fim de semana: o utilizador escolheu um treino?
-  progExercise: null,
-  progMetric: 'peso',
-};
-
+const ui = { tab: 'treino', dow: new Date().getDay(), progExercise: null, progMetric: 'peso', flip: {} };
 const $ = (sel) => document.querySelector(sel);
+
 function toast(msg) {
   const t = $('#toast');
-  t.textContent = msg;
-  t.classList.add('show');
-  clearTimeout(toast._t);
-  toast._t = setTimeout(() => t.classList.remove('show'), 2600);
+  t.textContent = msg; t.classList.add('show');
+  clearTimeout(toast._t); toast._t = setTimeout(() => t.classList.remove('show'), 2600);
 }
 
-function setHeader(title, sub) {
+function setHeader(title, sub, showPlan = true) {
   $('#titulo').textContent = title;
   $('#subtitulo').textContent = sub || '';
+  const pi = $('#planinfo');
+  if (!showPlan) { pi.innerHTML = ''; return; }
+  const idx = planIndex(), w = weekInPlan();
+  const next = planStart(idx + 1);
+  const streak = weekStreak();
+  pi.innerHTML = `<span class="hl">Plano ${idx + 1} · Semana ${w} de ${WEEKS_PER_PLAN}</span>
+    <span>${w === WEEKS_PER_PLAN ? 'Plano novo na segunda' : 'Novo plano a ' + fmtDate(next)}</span>
+    ${streak ? `<span>🔥 ${streak} ${streak === 1 ? 'semana seguida' : 'semanas seguidas'}</span>` : ''}`;
 }
 
 function render() {
@@ -256,6 +384,66 @@ function render() {
   if (ui.tab === 'plano') renderPlano();
 }
 
+// ---------------------------------------------------------------------
+// 6. Figura do corpo (SVG) com os músculos do dia em destaque
+//    p = principal (vermelho laca), s = secundário (sakura)
+// ---------------------------------------------------------------------
+function bodySvg(prim, sec) {
+  const c = (m) => `m${prim.has(m) ? ' p' : sec.has(m) ? ' s' : ''}`;
+  const both = (m, l, r) => `<path class="${c(m)}" d="${l}"/><path class="${c(m)}" d="${r}"/>`;
+  const ell = (m, x, y, rx, ry, rot = 0) => `<ellipse class="${c(m)}" cx="${x}" cy="${y}" rx="${rx}" ry="${ry}" transform="rotate(${rot} ${x} ${y})"/>`;
+  const pair = (m, x, y, rx, ry, rot = 0) => ell(m, x, y, rx, ry, rot) + ell(m, 100 - x, y, rx, ry, -rot);
+  const base = `
+    <circle class="base" cx="50" cy="15" r="10"/>
+    <rect class="base" x="45" y="24" width="10" height="8" rx="3"/>
+    <path class="base" d="M30 34 Q50 28 70 34 L72 60 Q70 92 64 98 L36 98 Q30 92 28 60 Z"/>
+    <path class="base" d="M36 96 L64 96 L66 112 L52 116 L48 116 L34 112 Z"/>
+    <circle class="base" cx="20" cy="100" r="4"/><circle class="base" cx="80" cy="100" r="4"/>
+    <ellipse class="base" cx="41" cy="148" rx="5" ry="5"/><ellipse class="base" cx="59" cy="148" rx="5" ry="5"/>
+    <ellipse class="base" cx="40" cy="194" rx="6" ry="3"/><ellipse class="base" cx="60" cy="194" rx="6" ry="3"/>`;
+  const front = base +
+    pair('shoulders', 29, 41, 8, 7) +
+    both('chest', 'M49 36 L37 37 Q29 45 33 55 Q41 60 49 57 Z', 'M51 36 L63 37 Q71 45 67 55 Q59 60 51 57 Z') +
+    pair('biceps', 25, 60, 5, 10, 8) +
+    pair('forearms', 21, 82, 4.5, 12, 8) +
+    `<rect class="${c('abs')}" x="43" y="59" width="14" height="32" rx="5"/>` +
+    both('obliques', 'M41 60 Q34 72 37 90 L42 91 L42 60 Z', 'M59 60 Q66 72 63 90 L58 91 L58 60 Z') +
+    pair('abductors', 32, 103, 4, 8) +
+    pair('quads', 41, 124, 7.5, 21) +
+    pair('adductors', 47.5, 112, 2.6, 11) +
+    pair('calves', 40, 170, 5, 16);
+  const back = base +
+    `<path class="${c('traps')}" d="M50 26 L37 37 L50 45 L63 37 Z"/>` +
+    pair('rear', 29, 41, 8, 7) +
+    `<path class="${c('upperback')}" d="M42 45 L58 45 L56 60 L44 60 Z"/>` +
+    both('lats', 'M41 46 Q31 50 33 70 L45 82 L43 61 Z', 'M59 46 Q69 50 67 70 L55 82 L57 61 Z') +
+    `<rect class="${c('lowerback')}" x="44" y="63" width="12" height="24" rx="4"/>` +
+    pair('triceps', 25, 60, 5, 10, 8) +
+    pair('forearms', 21, 82, 4.5, 12, 8) +
+    pair('glutes', 43, 102, 8, 9) +
+    pair('hamstrings', 41, 129, 7, 18) +
+    pair('calves', 40, 167, 6, 14);
+  return `<svg class="body-svg" viewBox="0 0 210 202" role="img" aria-label="Músculos trabalhados hoje">
+    <g>${front}</g><g transform="translate(110 0)">${back}</g></svg>`;
+}
+
+function dayMuscles(slots) {
+  const prim = new Set(), sec = new Set();
+  for (const s of slots) {
+    const ex = LIB[s.name]; if (!ex) continue;
+    ex.muscles.forEach((m) => prim.add(m));
+    ex.sec.forEach((m) => sec.add(m));
+  }
+  prim.forEach((m) => sec.delete(m));
+  return { prim, sec };
+}
+
+function estimateMinutes(slots) {
+  const r = db.settings.rest;
+  const secs = slots.reduce((t, s) => t + s.sets * (40 + (r[s.role] || 90)), 0) + slots.length * 60;
+  return Math.round(secs / 60);
+}
+
 // =====================================================================
 // SEPARADOR "TREINO"
 // =====================================================================
@@ -263,215 +451,224 @@ function renderTreino() {
   const iso = todayIso();
   const todayDow = new Date().getDay();
   const dow = ui.dow;
-  const day = db.plan.days[dow];
-  const week = weekIndex(iso) + 1;
-  const deload = isDeload(iso);
   const view = $('#view-treino');
+  const name = DAY_NAMES[dow] || 'Descanso';
 
-  setHeader(
-    dow === todayDow ? `Hoje · ${day.name || 'Descanso'}` : `${DIAS[dow]} · ${day.name || 'Descanso'}`,
-    `${DIAS[todayDow]}, ${fmtDate(iso, false)} · Semana ${week}${deload ? ' (leve)' : ''}`
-  );
+  setHeader(dow === todayDow ? `Hoje · ${name}` : `${DIAS[dow]} · ${name}`, `${DIAS[todayDow]}, ${fmtDate(iso)}`);
 
-  // Seletor de dias (Seg ... Dom)
   const chips = ORDEM_DIAS.map((d) => {
-    const cls = ['chip', d === dow ? 'active' : '', d === todayDow ? 'today' : '', isRestDay(d) ? 'rest' : ''].join(' ');
-    return `<button class="${cls}" data-action="pick-day" data-dow="${d}">${DIAS_CURTOS[d]}${db.plan.days[d].name ? ' · ' + esc(db.plan.days[d].name) : ''}</button>`;
+    const cls = ['chip', d === dow && 'active', d === todayDow && 'today', isRestDay(d) && 'rest'].filter(Boolean).join(' ');
+    return `<button class="${cls}" data-action="pick-day" data-dow="${d}">${DIAS_CURTOS[d]}${DAY_NAMES[d] ? ' · ' + DAY_NAMES[d] : ''}</button>`;
   }).join('');
 
-  // Dia de descanso (fim de semana): mensagem + opção de escolher um treino
   if (isRestDay(dow)) {
-    const options = ORDEM_DIAS.filter((d) => !isRestDay(d))
-      .map((d) => `<button class="btn" data-action="pick-day" data-dow="${d}">${DIAS_CURTOS[d]} · ${esc(db.plan.days[d].name)}</button>`).join('');
-    view.innerHTML = `
-      <div class="chips">${chips}</div>
-      <div class="card rest-box">
-        <div class="big">😴</div>
-        <h2>Dia de descanso</h2>
-        <p class="muted">O descanso também faz parte do treino. Os músculos crescem quando recuperam.</p>
+    const options = [1, 2, 3, 4, 5].map((d) => `<button class="btn" data-action="pick-day" data-dow="${d}">${DIAS_CURTOS[d]} · ${DAY_NAMES[d]}</button>`).join('');
+    view.innerHTML = `<div class="chips">${chips}</div>
+      <div class="card rest-box"><div class="big">🌸</div><h2>Dia de descanso</h2>
+        <p class="muted">Os músculos crescem enquanto recuperam. Aproveita.</p>
         <p class="small muted">Queres treinar na mesma? Escolhe um treino:</p>
-        <div class="day-grid">${options}</div>
-      </div>`;
+        <div class="day-grid">${options}</div></div>`;
     return;
   }
 
-  // Já terminei este treino hoje? Mostra o resumo.
+  const slots = daySlots(dow, iso);
+  const { prim, sec } = dayMuscles(slots);
+  const totalSets = slots.reduce((t, s) => t + s.sets, 0);
+  const todayCard = `
+    <div class="card today-card">
+      ${bodySvg(prim, sec)}
+      <div>
+        <div class="today-stats">
+          <div><b>${slots.length}</b>exercícios</div><div><b>${totalSets}</b>séries</div><div><b>≈${estimateMinutes(slots)}</b>min</div>
+        </div>
+        <div class="muscle-list">
+          ${[...prim].map((m) => `<span class="tag p">${MUSCLE_PT[m] || m}</span>`).join('')}
+          ${[...sec].map((m) => `<span class="tag s">${MUSCLE_PT[m] || m}</span>`).join('')}
+        </div>
+      </div>
+    </div>`;
+
   const doneToday = db.sessions.find((s) => s.date === iso && s.dow === dow);
   if (doneToday && !db.drafts[draftKey(iso, dow)]) {
-    view.innerHTML = `
-      <div class="chips">${chips}</div>
-      <div class="banner banner-done">
-        <h2 style="margin:0 0 6px">✅ Treino concluído</h2>
-        <p style="margin:0 0 8px">${doneToday.entries.length} ${doneToday.entries.length === 1 ? 'exercício registado' : 'exercícios registados'}${doneToday.deload ? ' (semana leve, sem progressão)' : ''}.</p>
-        ${doneToday.changes.length ? `<p style="margin:0">${doneToday.changes.map(esc).join('<br>')}</p>` : '<p class="muted" style="margin:0">Sem alterações de peso desta vez.</p>'}
-      </div>
-      ${sessionDetails(doneToday, true)}
+    view.innerHTML = `<div class="chips">${chips}</div>${summaryCard(doneToday)}
       <button class="btn btn-block" data-action="redo">Registar este treino outra vez</button>`;
     return;
   }
 
   const draft = getDraft(iso, dow);
-  const cards = day.exercises.map((slot, i) => exerciseCard(slot, draft.entries[i], iso)).join('');
-
-  view.innerHTML = `
-    <div class="chips">${chips}</div>
-    ${deload ? `<div class="banner banner-deload">🌙 <b>Semana leve</b> (semana ${week}). Menos uma série e o mesmo peso. Aproveita para recuperar.</div>` : ''}
-    ${cards}
+  view.innerHTML = `<div class="chips">${chips}</div>${todayCard}
+    ${slots.map((slot, i) => exerciseCard(slot, draft.entries[i])).join('')}
     <button class="btn btn-primary btn-block" data-action="finish">Terminar treino</button>
     <p class="small muted" style="text-align:center">Tudo o que escreves fica guardado automaticamente.</p>`;
 }
 
-function exerciseCard(slot, entry, iso) {
-  const name = entry.exercise;
-  const st = db.exercises[name] || {};
-  const last = lastPerformance(name);
-  const vi = variantIndex(slot, iso);
+function summaryCard(s) {
+  const n = s.entries.length;
+  return `<div class="banner banner-done">
+      <h2>🌸 Treino concluído</h2>
+      <p style="margin:0">${n} ${n === 1 ? 'exercício' : 'exercícios'} · ${s.entries.reduce((t, e) => t + e.sets.length, 0)} séries</p>
+      ${s.prs && s.prs.length ? `<ul class="pr-list">${s.prs.map((p) => `<li>🏆 <b>Recorde!</b> ${esc(p)}</li>`).join('')}</ul>` : ''}
+      ${s.changes && s.changes.length ? `<ul class="pr-list">${s.changes.map((c) => `<li>${esc(c)}</li>`).join('')}</ul>` : '<p class="small muted">Sem alterações de peso para a próxima vez.</p>'}
+    </div>
+    <div class="card">${sessionDetails(s, true)}</div>`;
+}
 
-  let tag = '';
-  if (slot.fixed) tag = '<span class="tag tag-accent">Fixo</span>';
-  else if (slot.variants.length > 1) {
-    const w = weeksToRotation(iso);
-    tag = `<span class="tag">Variante ${vi + 1}/${slot.variants.length} · muda em ${w} sem.</span>`;
-  }
-
-  const lastTxt = last
-    ? `Última (${fmtDate(last.date, false)}): ${last.sets.map((s) => `${fmtKg(s.w)}×${s.r}`).join(', ')}`
-    : 'Primeira vez com esta variante';
-
-  const hint = st.hint ? `<div class="hint hint-${st.hint.type}">${esc(st.hint.text)}</div>` : '';
+function exerciseCard(slot, entry) {
+  const ex = LIB[slot.name] || { equip: '', type: '', muscles: [] };
+  const st = db.exercises[slot.name] || {};
+  const last = lastPerformance(slot.name);
+  const rest = db.settings.rest[slot.role] || 90;
+  const frame = ui.flip[slot.name] ? 1 : 0;
+  const allDone = entry.sets.every((s) => s.done);
+  const note = db.notes[slot.name] || '';
+  const hasPlates = ex.equip === 'Barra' || ex.equip === 'Smith';
 
   const rows = entry.sets.map((s, j) => {
-    const lastR = last && last.sets[j] ? last.sets[j].r : slot.repMax;
-    return `
-      <div class="set ${s.done ? 'done' : ''}" data-slot="${slot.id}" data-set="${j}">
-        <span class="n">${j + 1}</span>
-        <div class="inp"><input type="text" inputmode="decimal" data-field="w" value="${esc(s.w)}" placeholder="0" aria-label="Peso série ${j + 1}"><span>kg</span></div>
-        <div class="inp"><input type="text" inputmode="numeric" data-field="r" value="${esc(s.r)}" placeholder="${lastR}" aria-label="Repetições série ${j + 1}"><span>reps</span></div>
-        <button class="check" data-action="toggle-set" aria-label="Marcar série ${j + 1} como feita">✓</button>
-      </div>`;
+    const ls = last && last.sets[j];
+    return `<div class="set ${s.done ? 'done' : ''}" data-slot="${slot.id}" data-set="${j}">
+      <span class="n">${j + 1}</span>
+      <div class="inp"><input type="text" inputmode="decimal" data-field="w" value="${esc(s.w)}" placeholder="${ls ? kgStr(ls.w) : '0'}" aria-label="Peso série ${j + 1}"><span>kg</span></div>
+      <div class="inp"><input type="text" inputmode="numeric" data-field="r" value="${esc(s.r)}" placeholder="${ls ? ls.r : slot.repMax}" aria-label="Repetições série ${j + 1}"><span>reps</span></div>
+      <button class="check" data-action="toggle-set" aria-label="Marcar série ${j + 1} como feita">✓</button>
+      ${ls ? `<div class="last">Última vez: ${fmtKg(ls.w)} kg × ${ls.r}</div>` : ''}
+    </div>`;
   }).join('');
 
-  return `
-    <article class="card">
-      <div class="ex-head"><h3>${esc(name)}</h3>${tag}</div>
-      <p class="ex-meta">${entry.sets.length} × ${slot.repMin}–${slot.repMax} reps · ${esc(lastTxt)}</p>
-      ${hint}
-      ${rows}
-    </article>`;
+  return `<article class="card ex ${allDone ? 'complete' : ''}" data-card="${slot.id}">
+    <div class="ex-top">
+      ${ex.img ? `<button class="thumb" data-action="flip-img" data-name="${esc(slot.name)}" aria-label="Ver posição inicial/final"><img src="${imgUrl(ex, frame)}" alt="" loading="lazy" onerror="this.parentNode.style.display='none'"></button>` : ''}
+      <div class="ex-info">
+        <div class="badges"><span class="role ${ROLES[slot.role].cls}">${ROLES[slot.role].label}</span>${ex.equip ? `<span class="tag">${ex.equip}</span>` : ''}</div>
+        <h3>${esc(slot.name)}</h3>
+        <p class="ex-meta">${slot.sets} × ${slot.repMin}–${slot.repMax} reps · descanso ${fmtSec(rest)}${last ? '' : ' · primeira vez'}</p>
+      </div>
+    </div>
+    ${st.hint ? `<div class="hint hint-${st.hint.type}">${esc(st.hint.text)}</div>` : ''}
+    ${rows}
+    <div class="ex-tools">
+      <button class="btn" data-action="toggle-notes">📝 Notas${note ? ' •' : ''}</button>
+      ${hasPlates ? `<button class="btn" data-action="plates" data-name="${esc(slot.name)}">Discos</button>` : ''}
+    </div>
+    <textarea class="notes" data-note="${esc(slot.name)}" placeholder="Ex.: banco na posição 4, pega média…" ${note ? '' : 'hidden'}>${esc(note)}</textarea>
+  </article>`;
 }
 
 // =====================================================================
-// SEPARADOR "PROGRESSO" — gráfico por exercício + histórico
+// SEPARADOR "PROGRESSO"
 // =====================================================================
 function renderProgresso() {
   setHeader('Progresso', `${db.sessions.length} treinos registados`);
   const view = $('#view-progresso');
-
-  if (db.sessions.length === 0) {
-    view.innerHTML = `<div class="card rest-box"><div class="big">📈</div><h2>Ainda sem dados</h2>
-      <p class="muted">Termina o primeiro treino e o teu progresso aparece aqui.</p></div>`;
+  if (!db.sessions.length) {
+    view.innerHTML = `<div class="card rest-box"><div class="big">📈</div><h2>Ainda sem dados</h2><p class="muted">Termina o primeiro treino e o teu progresso aparece aqui.</p></div>`;
     return;
   }
-
-  // Lista de todos os exercícios com histórico
   const names = [...new Set(db.sessions.flatMap((s) => s.entries.map((e) => e.exercise)))].sort((a, b) => a.localeCompare(b));
   if (!names.includes(ui.progExercise)) ui.progExercise = names[0];
 
-  // Pontos do gráfico: um por treino
   const points = [];
+  let runBest = -1;
   for (const s of db.sessions) {
     const e = s.entries.find((x) => x.exercise === ui.progExercise);
     if (!e) continue;
-    const top = Math.max(...e.sets.map((x) => x.w));
-    const e1rm = Math.max(...e.sets.map((x) => x.w * (1 + x.r / 30))); // fórmula de Epley
-    points.push({ date: s.date, y: ui.progMetric === 'peso' ? top : Math.round(e1rm * 10) / 10, deload: s.deload, sets: e.sets });
+    const y = ui.progMetric === 'peso'
+      ? Math.max(...e.sets.map((x) => x.w))
+      : Math.round(Math.max(...e.sets.map((x) => x.w * (1 + x.r / 30))) * 10) / 10;
+    points.push({ date: s.date, y, pr: runBest >= 0 && y > runBest });
+    runBest = Math.max(runBest, y);
   }
-  const best = Math.max(...points.map((p) => p.y));
-  const lastP = points[points.length - 1];
-
-  const histHtml = [...db.sessions].reverse().map((s) => sessionDetails(s)).join('');
+  const allPrs = db.sessions.flatMap((s) => (s.prs || []).map((p) => ({ date: s.date, p }))).reverse();
+  const totalSets = db.sessions.reduce((t, s) => t + s.entries.reduce((a, e) => a + e.sets.length, 0), 0);
 
   view.innerHTML = `
+    <div class="card">
+      <div class="stats" style="margin-top:0">
+        <div class="stat"><b>🔥 ${weekStreak()}</b><span>semanas seguidas</span></div>
+        <div class="stat"><b>${db.sessions.length}</b><span>treinos</span></div>
+        <div class="stat"><b>${totalSets}</b><span>séries</span></div>
+      </div>
+    </div>
     <div class="card">
       <label class="field">Exercício
         <select data-action="prog-exercise">${names.map((n) => `<option ${n === ui.progExercise ? 'selected' : ''}>${esc(n)}</option>`).join('')}</select>
       </label>
-      <div class="row" style="margin-bottom:8px">
-        <div class="seg">
-          <button data-action="prog-metric" data-metric="peso" class="${ui.progMetric === 'peso' ? 'active' : ''}">Peso máximo</button>
-          <button data-action="prog-metric" data-metric="1rm" class="${ui.progMetric === '1rm' ? 'active' : ''}">1RM estimado</button>
-        </div>
+      <div class="seg" style="margin-bottom:8px">
+        <button data-action="prog-metric" data-metric="peso" class="${ui.progMetric === 'peso' ? 'active' : ''}">Peso máximo</button>
+        <button data-action="prog-metric" data-metric="1rm" class="${ui.progMetric === '1rm' ? 'active' : ''}">1RM estimado</button>
       </div>
       ${chartSvg(points)}
       <div class="stats">
-        <div class="stat"><b>${fmtKg(best)} kg</b><span>Recorde</span></div>
-        <div class="stat"><b>${fmtKg(lastP.y)} kg</b><span>Último</span></div>
+        <div class="stat"><b>${fmtKg(Math.max(...points.map((p) => p.y)))} kg</b><span>Recorde</span></div>
+        <div class="stat"><b>${fmtKg(points[points.length - 1].y)} kg</b><span>Último</span></div>
         <div class="stat"><b>${points.length}</b><span>Treinos</span></div>
       </div>
     </div>
-    <div class="card">
-      <h2>Histórico de treinos</h2>
-      ${histHtml}
-    </div>`;
+    ${allPrs.length ? `<div class="card"><h2>🏆 Recordes pessoais</h2><ul class="pr-list" style="margin:0">${allPrs.slice(0, 10).map((x) => `<li><span class="muted">${fmtDate(x.date)}</span> · ${esc(x.p)}</li>`).join('')}</ul></div>` : ''}
+    <div class="card"><h2>Histórico de treinos</h2>${[...db.sessions].reverse().map((s) => sessionDetails(s)).join('')}</div>`;
 }
 
-// Gráfico de linhas desenhado à mão em SVG (sem bibliotecas)
 function chartSvg(points) {
-  const W = 340, H = 180, L = 36, R = 10, T = 12, B = 26;
-  if (points.length === 0) return '';
+  const W = 340, H = 180, L = 34, R = 10, T = 12, B = 26;
   let min = Math.min(...points.map((p) => p.y)), max = Math.max(...points.map((p) => p.y));
   if (min === max) { min -= 5; max += 5; }
-  const padY = (max - min) * 0.1; min = Math.max(0, min - padY); max += padY;
+  const py = (max - min) * 0.12; min = Math.max(0, min - py); max += py;
   const x = (i) => L + (points.length === 1 ? (W - L - R) / 2 : (i * (W - L - R)) / (points.length - 1));
   const y = (v) => T + (H - T - B) * (1 - (v - min) / (max - min));
-
   let grid = '';
   for (let k = 0; k <= 3; k++) {
     const v = min + ((max - min) * k) / 3;
-    grid += `<line class="grid" x1="${L}" x2="${W - R}" y1="${y(v)}" y2="${y(v)}"/>
-             <text class="axis" x="${L - 6}" y="${y(v) + 4}" text-anchor="end">${Math.round(v)}</text>`;
+    grid += `<line class="grid" x1="${L}" x2="${W - R}" y1="${y(v)}" y2="${y(v)}"/><text class="axis" x="${L - 6}" y="${y(v) + 4}" text-anchor="end">${Math.round(v)}</text>`;
   }
   const line = points.map((p, i) => `${x(i)},${y(p.y)}`).join(' ');
-  const dots = points.map((p, i) => `<circle class="dot ${p.deload ? 'deload' : ''}" cx="${x(i)}" cy="${y(p.y)}" r="4"><title>${fmtDate(p.date)}: ${fmtKg(p.y)} kg</title></circle>`).join('');
-  const first = points[0].date, last = points[points.length - 1].date;
-  const labels = `<text class="axis" x="${L}" y="${H - 6}">${fmtDate(first, false)}</text>` +
-    (points.length > 1 ? `<text class="axis" x="${W - R}" y="${H - 6}" text-anchor="end">${fmtDate(last, false)}</text>` : '');
-
-  return `<svg class="chart" viewBox="0 0 ${W} ${H}" role="img" aria-label="Gráfico de progresso">${grid}<polyline class="line" points="${line}"/>${dots}${labels}</svg>`;
+  const area = `${x(0)},${H - B} ${line} ${x(points.length - 1)},${H - B}`;
+  const dots = points.map((p, i) => `<circle class="dot ${p.pr ? 'pr' : ''}" cx="${x(i)}" cy="${y(p.y)}" r="${p.pr ? 5 : 4}"><title>${fmtDate(p.date)}: ${fmtKg(p.y)} kg</title></circle>`).join('');
+  const labels = `<text class="axis" x="${L}" y="${H - 6}">${fmtDate(points[0].date)}</text>` +
+    (points.length > 1 ? `<text class="axis" x="${W - R}" y="${H - 6}" text-anchor="end">${fmtDate(points[points.length - 1].date)}</text>` : '');
+  return `<svg class="chart" viewBox="0 0 ${W} ${H}" role="img" aria-label="Gráfico de progresso">
+    <defs><linearGradient id="grad" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#b8202b" stop-opacity=".18"/><stop offset="1" stop-color="#b8202b" stop-opacity="0"/></linearGradient></defs>
+    ${grid}${points.length > 1 ? `<polygon class="area" points="${area}"/>` : ''}<polyline class="line" points="${line}"/>${dots}${labels}</svg>`;
 }
 
 function sessionDetails(s, open = false) {
   const items = s.entries.map((e) => `<li><b>${esc(e.exercise)}</b>: ${e.sets.map((x) => `${fmtKg(x.w)}×${x.r}`).join(', ')}</li>`).join('');
-  return `
-    <details class="hist" ${open ? 'open' : ''}>
-      <summary><b>${fmtDate(s.date)}</b> <span>${esc(s.dayName || DIAS[s.dow])}</span>${s.deload ? ' <span class="tag tag-warn">leve</span>' : ''}</summary>
-      <ul>${items}</ul>
-      ${open ? '' : `<button class="btn btn-sm btn-danger" data-action="delete-session" data-id="${s.id}">Apagar este treino</button>`}
-    </details>`;
+  return `<details class="hist" ${open ? 'open' : ''}>
+    <summary><b>${fmtDate(s.date, true)}</b> <span>${esc(s.dayName || DIAS[s.dow])}</span>${s.plan ? ` <span class="tag">Plano ${s.plan}</span>` : ''}${s.prs && s.prs.length ? ' 🏆' : ''}</summary>
+    <ul>${items}</ul>
+    ${open ? '' : `<button class="btn btn-sm btn-danger" data-action="delete-session" data-id="${s.id}">Apagar este treino</button>`}
+  </details>`;
 }
 
 // =====================================================================
-// SEPARADOR "PLANO" — editar exercícios, definições e backup
+// SEPARADOR "PLANO"
 // =====================================================================
+function libraryOptions(selected) {
+  const groups = {};
+  for (const e of LIBRARY) (groups[MUSCLE_PT[e.muscles[0]] || 'Outros'] ||= []).push(e);
+  return Object.keys(groups).sort((a, b) => a.localeCompare(b)).map((g) =>
+    `<optgroup label="${g}">${groups[g].map((e) => `<option ${e.name === selected ? 'selected' : ''}>${esc(e.name)}</option>`).join('')}</optgroup>`).join('');
+}
+
 function renderPlano() {
-  setHeader('Plano', 'Edita o teu plano, definições e backup');
+  const idx = planIndex();
+  const plan = getPlan(idx);
   const s = db.settings;
+  setHeader('Plano', 'Edita o plano, as definições e o backup');
   const view = $('#view-plano');
 
-  const days = ORDEM_DIAS.map((d) => {
-    const day = db.plan.days[d];
-    const exs = day.exercises.map((slot, i) => `
+  const days = [1, 2, 3, 4, 5].map((d) => {
+    const slots = plan.days[d];
+    const sets = slots.reduce((t, x) => t + x.sets, 0);
+    const items = slots.map((slot, i) => `
       <details class="ex-edit">
-        <summary>${esc(slot.variants[0] || 'Novo exercício')} <span class="tag">${slot.sets}×${slot.repMin}–${slot.repMax}${slot.fixed ? ' · fixo' : ''}</span></summary>
-        <label class="field">Variantes (uma por linha; a primeira é a principal)
-          <textarea rows="3" data-edit="variants" data-dow="${d}" data-i="${i}">${esc(slot.variants.join('\n'))}</textarea>
-        </label>
+        <summary><span class="role ${ROLES[slot.role].cls}">${ROLES[slot.role].label[0]}</span><span class="nm">${esc(slot.name)}</span><span class="tag">${slot.sets}×${slot.repMin}–${slot.repMax}</span></summary>
+        <label class="field">Exercício<select data-edit="name" data-dow="${d}" data-i="${i}">${libraryOptions(slot.name)}</select></label>
+        <label class="field">Tipo<select data-edit="role" data-dow="${d}" data-i="${i}">
+          ${Object.entries(ROLES).map(([k, r]) => `<option value="${k}" ${k === slot.role ? 'selected' : ''}>${r.label}</option>`).join('')}</select></label>
         <div class="grid3">
           <label class="field">Séries<input type="number" inputmode="numeric" min="1" data-edit="sets" data-dow="${d}" data-i="${i}" value="${slot.sets}"></label>
           <label class="field">Reps mín.<input type="number" inputmode="numeric" min="1" data-edit="repMin" data-dow="${d}" data-i="${i}" value="${slot.repMin}"></label>
           <label class="field">Reps máx.<input type="number" inputmode="numeric" min="1" data-edit="repMax" data-dow="${d}" data-i="${i}" value="${slot.repMax}"></label>
         </div>
-        <label class="checkline"><input type="checkbox" data-edit="fixed" data-dow="${d}" data-i="${i}" ${slot.fixed ? 'checked' : ''}> Exercício fixo (não roda)</label>
         <div class="row">
           <button class="btn btn-sm" data-action="move-ex" data-dir="-1" data-dow="${d}" data-i="${i}">↑</button>
           <button class="btn btn-sm" data-action="move-ex" data-dir="1" data-dow="${d}" data-i="${i}">↓</button>
@@ -479,129 +676,249 @@ function renderPlano() {
           <button class="btn btn-sm btn-danger" data-action="delete-ex" data-dow="${d}" data-i="${i}">Apagar</button>
         </div>
       </details>`).join('');
-    return `
-      <div class="card">
-        <div class="row"><h2 style="margin:0">${DIAS[d]}</h2><span class="spacer"></span>
-          <input style="width:55%" placeholder="Descanso" data-edit="dayName" data-dow="${d}" value="${esc(day.name)}" aria-label="Nome do treino de ${DIAS[d]}"></div>
-        ${exs || '<p class="small muted">Sem exercícios: dia de descanso.</p>'}
-        <button class="btn btn-sm" style="margin-top:8px" data-action="add-ex" data-dow="${d}">+ Adicionar exercício</button>
-      </div>`;
+    return `<div class="card">
+      <div class="row"><h2 style="margin:0">${DIAS[d]} · ${DAY_NAMES[d]}</h2><span class="spacer"></span><span class="small muted">${slots.length} ex. · ${sets} séries · ≈${estimateMinutes(slots)} min</span></div>
+      ${items}
+      <button class="btn btn-sm" style="margin-top:10px" data-action="add-ex" data-dow="${d}">+ Adicionar exercício</button>
+    </div>`;
   }).join('');
+
+  const lib = LIBRARY.map((e) => `<div class="lib-item"><img src="${imgUrl(e)}" alt="" loading="lazy"><div><b>${esc(e.name)}</b><br><span class="muted small">${e.muscles.map((m) => MUSCLE_PT[m] || m).join(', ')} · ${e.equip} · ${e.type}</span></div></div>`).join('');
 
   view.innerHTML = `
     <div class="card">
-      <h2>Definições</h2>
-      <label class="field">Início do ciclo (Segunda-feira da semana 1)
-        <input type="date" data-setting="startDate" value="${s.startDate}"></label>
-      <div class="grid3">
-        <label class="field">Rodar (semanas)<input type="number" inputmode="numeric" min="1" data-setting="rotationWeeks" value="${s.rotationWeeks}"></label>
-        <label class="field">Leve a cada (sem.)<input type="number" inputmode="numeric" min="0" data-setting="deloadEvery" value="${s.deloadEvery}"></label>
-        <label class="field">Subir (kg)<input type="text" inputmode="decimal" data-setting="increment" value="${fmtKg(s.increment)}"></label>
-      </div>
-      <p class="small muted" style="margin:0">Estás na semana ${weekIndex() + 1}${isDeload() ? ' (semana leve)' : ''}.</p>
+      <h2>Plano ${idx + 1}</h2>
+      <p class="small muted" style="margin-top:0">De ${fmtDate(plan.start)} a ${fmtDate(addDays(plan.start, WEEKS_PER_PLAN * 7 - 1))}. A cada 4 semanas é gerado um plano novo, sem repetir os exercícios do anterior. Os pesos de cada exercício ficam guardados para quando ele voltar.</p>
+      <button class="btn btn-soft" data-action="regen">↻ Gerar outro plano</button>
     </div>
     ${days}
     <div class="card">
+      <h2>Definições</h2>
+      <label class="field">Início do plano 1 (Segunda-feira)<input type="date" data-setting="startDate" value="${s.startDate}"></label>
+      <div class="grid3">
+        <label class="field">Subir (kg)<input type="text" inputmode="decimal" data-setting="increment" value="${kgStr(s.increment)}"></label>
+        <label class="field">Barra (kg)<input type="text" inputmode="decimal" data-setting="barWeight" value="${kgStr(s.barWeight)}"></label>
+        <label class="field">Smith (kg)<input type="text" inputmode="decimal" data-setting="smithWeight" value="${kgStr(s.smithWeight)}"></label>
+      </div>
+      <div class="grid3">
+        <label class="field">Força (s)<input type="number" inputmode="numeric" data-setting="rest.forca" value="${s.rest.forca}"></label>
+        <label class="field">Hipertrofia (s)<input type="number" inputmode="numeric" data-setting="rest.hiper" value="${s.rest.hiper}"></label>
+        <label class="field">Volume (s)<input type="number" inputmode="numeric" data-setting="rest.volume" value="${s.rest.volume}"></label>
+      </div>
+      <label class="checkline"><input type="checkbox" data-setting="sound" ${s.sound ? 'checked' : ''}> Som no fim do descanso</label>
+    </div>
+    <div class="card">
+      <details class="lib"><summary><h2 style="margin:0">Biblioteca (${LIBRARY.length} exercícios)</h2></summary>
+        <p class="small muted">Imagens: free-exercise-db (domínio público).</p>${lib}</details>
+    </div>
+    <div class="card">
       <h2>Backup</h2>
       <p class="small muted">Os dados ficam só neste telemóvel. Exporta um backup de vez em quando (por exemplo para o iCloud Drive).</p>
-      <div class="row">
-        <button class="btn btn-primary" data-action="export">Exportar backup</button>
-        <button class="btn" data-action="import">Importar backup</button>
-      </div>
-      <p class="small muted" style="margin-top:14px">Repor o plano original não apaga o histórico.</p>
-      <button class="btn btn-sm btn-danger" data-action="reset-plan">Repor plano original</button>
+      <div class="row"><button class="btn btn-primary" data-action="export">Exportar backup</button><button class="btn" data-action="import">Importar backup</button></div>
     </div>`;
 }
 
 // =====================================================================
-// EVENTOS (event delegation: um listener para tudo)
+// TEMPORIZADOR DE DESCANSO
+// Usa a hora de fim (e não um contador), por isso continua certo mesmo
+// que o ecrã se apague ou mudes de app.
+// =====================================================================
+const timer = { end: 0, total: 0, label: '', iv: null, rang: false };
+let audioCtx = null;
+function unlockAudio() {
+  try {
+    audioCtx ||= new (window.AudioContext || window.webkitAudioContext)();
+    if (audioCtx.state === 'suspended') audioCtx.resume();
+  } catch (e) { /* sem som */ }
+}
+function beep() {
+  if (navigator.vibrate) navigator.vibrate([200, 100, 200]);
+  if (!db.settings.sound || !audioCtx) return;
+  [0, 0.25, 0.5].forEach((t, i) => {
+    const o = audioCtx.createOscillator(), g = audioCtx.createGain();
+    o.type = 'sine'; o.frequency.value = i === 2 ? 1046 : 784;
+    g.gain.setValueAtTime(0.0001, audioCtx.currentTime + t);
+    g.gain.exponentialRampToValueAtTime(0.35, audioCtx.currentTime + t + 0.02);
+    g.gain.exponentialRampToValueAtTime(0.0001, audioCtx.currentTime + t + 0.22);
+    o.connect(g).connect(audioCtx.destination);
+    o.start(audioCtx.currentTime + t); o.stop(audioCtx.currentTime + t + 0.25);
+  });
+}
+function startTimer(seconds, label) {
+  timer.total = seconds; timer.end = Date.now() + seconds * 1000; timer.label = label; timer.rang = false;
+  $('#timer').hidden = false; $('#timer').classList.remove('finished');
+  clearInterval(timer.iv); timer.iv = setInterval(tickTimer, 250); tickTimer();
+}
+function tickTimer() {
+  const left = Math.max(0, (timer.end - Date.now()) / 1000);
+  $('#timer-left').textContent = fmtSec(Math.ceil(left));
+  $('#timer-label').textContent = left > 0 ? timer.label : 'Vamos lá!';
+  $('#timer-arc').style.strokeDashoffset = String(97.4 * (1 - left / timer.total));
+  if (left <= 0 && !timer.rang) {
+    timer.rang = true; beep(); $('#timer').classList.add('finished');
+    setTimeout(() => { if (timer.rang) stopTimer(); }, 6000);
+  }
+}
+function stopTimer() { clearInterval(timer.iv); timer.iv = null; $('#timer').hidden = true; }
+$('#timer').addEventListener('click', (ev) => {
+  const b = ev.target.closest('[data-timer]'); if (!b) return;
+  if (b.dataset.timer === 'stop') return stopTimer();
+  const d = b.dataset.timer === 'plus' ? 15 : -15;
+  timer.end += d * 1000; timer.total = Math.max(timer.total + d, 15); timer.rang = false;
+  $('#timer').classList.remove('finished'); if (!timer.iv) timer.iv = setInterval(tickTimer, 250);
+  tickTimer();
+});
+
+// =====================================================================
+// PÉTALAS DE CEREJEIRA (ao terminar o treino)
+// =====================================================================
+function petals(count = 36) {
+  const box = $('#petals');
+  const svg = '<svg viewBox="0 0 20 20"><path d="M10 1 C15 4 18 10 11 19 L10 16.5 L9 19 C2 10 5 4 10 1 Z" fill="#f2b8c6"/><path d="M10 4 L10 14" stroke="#e79aae" stroke-width=".8"/></svg>';
+  for (let i = 0; i < count; i++) {
+    const p = document.createElement('div');
+    p.className = 'petal';
+    const size = 10 + Math.random() * 12, dur = 4 + Math.random() * 3.5;
+    p.style.cssText = `left:${Math.random() * 100}vw;width:${size}px;height:${size}px;animation-duration:${dur}s;animation-delay:${Math.random() * 1.6}s;opacity:${0.6 + Math.random() * 0.4}`;
+    p.innerHTML = svg;
+    p.firstChild.style.animationDuration = `${1 + Math.random() * 1.5}s`;
+    box.appendChild(p);
+    setTimeout(() => p.remove(), (dur + 2) * 1000);
+  }
+}
+
+// =====================================================================
+// CALCULADORA DE DISCOS
+// =====================================================================
+const PLATES = [25, 20, 15, 10, 5, 2.5, 1.25];
+const PLATE_COLORS = { 25: '#b8202b', 20: '#2f5d9e', 15: '#c9a227', 10: '#3d8b57', 5: '#6b6b6b', 2.5: '#9a9a9a', 1.25: '#bdbdbd' };
+function plateBreakdown(total, bar) {
+  let side = (total - bar) / 2;
+  const out = [];
+  if (side <= 0) return { out, rest: 0 };
+  for (const p of PLATES) while (side >= p - 1e-9) { out.push(p); side -= p; }
+  return { out, rest: Math.round(side * 100) / 100 };
+}
+function openPlates(name) {
+  const ex = LIB[name] || {};
+  const bar = ex.equip === 'Smith' ? num(db.settings.smithWeight) ?? 15 : num(db.settings.barWeight) ?? 20;
+  const card = document.querySelector(`[data-action="plates"][data-name="${CSS.escape(name)}"]`)?.closest('.card');
+  const first = card ? num(card.querySelector('[data-field="w"]').value) : null;
+  $('#modal-body').innerHTML = `
+    <div class="row"><h2 style="margin:0">Discos · ${esc(name)}</h2><span class="spacer"></span><button class="btn btn-sm" data-close>Fechar</button></div>
+    <div class="grid2" style="margin-top:14px">
+      <label class="field">Peso total (kg)<input id="pl-total" type="text" inputmode="decimal" value="${first ? kgStr(first) : ''}" placeholder="ex. 60"></label>
+      <label class="field">Barra (kg)<input id="pl-bar" type="text" inputmode="decimal" value="${kgStr(bar)}"></label>
+    </div>
+    <div id="pl-out"></div>`;
+  $('#modal').hidden = false;
+  const upd = () => {
+    const total = num($('#pl-total').value), b = num($('#pl-bar').value) ?? 0;
+    if (!total) { $('#pl-out').innerHTML = '<p class="muted plate-list">Escreve o peso total.</p>'; return; }
+    const { out, rest } = plateBreakdown(total, b);
+    const plates = out.map((p) => `<div class="plate" style="background:${PLATE_COLORS[p]};height:${40 + p * 2.6}px"><span>${fmtKg(p)}</span></div>`).join('');
+    $('#pl-out').innerHTML = `
+      <div class="bar-visual">${[...out].reverse().map((p) => `<div class="plate" style="background:${PLATE_COLORS[p]};height:${40 + p * 2.6}px"><span>${fmtKg(p)}</span></div>`).join('')}<div class="collar"></div><div class="shaft"></div><div class="collar"></div>${plates}</div>
+      <p class="plate-list">${out.length ? `<b>Em cada lado:</b> ${out.map(fmtKg).join(' + ')} kg` : 'Só a barra.'}${rest ? `<br><span class="muted">Faltam ${fmtKg(rest * 2)} kg que não dá para fazer com discos.</span>` : ''}</p>`;
+  };
+  $('#pl-total').addEventListener('input', upd); $('#pl-bar').addEventListener('input', upd); upd();
+}
+$('#modal').addEventListener('click', (ev) => { if (ev.target.id === 'modal' || ev.target.closest('[data-close]')) $('#modal').hidden = true; });
+
+// =====================================================================
+// EVENTOS
 // =====================================================================
 document.querySelector('.tabbar').addEventListener('click', (ev) => {
-  const b = ev.target.closest('button[data-tab]');
-  if (!b) return;
-  ui.tab = b.dataset.tab;
-  render();
-  window.scrollTo(0, 0);
+  const b = ev.target.closest('button[data-tab]'); if (!b) return;
+  ui.tab = b.dataset.tab; render(); window.scrollTo(0, 0);
 });
 
 const main = document.querySelector('main');
-
 main.addEventListener('click', (ev) => {
-  const el = ev.target.closest('[data-action]');
-  if (!el) return;
-  const a = el.dataset.action;
-  const iso = todayIso();
+  const el = ev.target.closest('[data-action]'); if (!el) return;
+  const a = el.dataset.action, iso = todayIso();
 
   if (a === 'pick-day') { ui.dow = Number(el.dataset.dow); render(); window.scrollTo(0, 0); }
 
   if (a === 'toggle-set') {
+    unlockAudio();
     const row = el.closest('.set');
     const entry = getDraft(iso, ui.dow).entries.find((e) => e.slotId === row.dataset.slot);
+    const slot = daySlots(ui.dow).find((s) => s.id === row.dataset.slot);
     const s = entry.sets[Number(row.dataset.set)];
     s.done = !s.done;
-    // Se não escreveste as reps, assume o valor sugerido (placeholder)
-    if (s.done && s.r === '') {
-      const inp = row.querySelector('[data-field="r"]');
-      s.r = inp.placeholder; inp.value = s.r;
+    if (s.done) {
+      for (const f of ['r', 'w']) {
+        const inp = row.querySelector(`[data-field="${f}"]`);
+        if (s[f] === '' && inp.placeholder) { s[f] = inp.placeholder; inp.value = s[f]; }
+      }
+      const isLast = entry.sets.every((x) => x.done);
+      startTimer(db.settings.rest[slot.role] || 90, isLast ? 'Próx. exercício' : `Descanso ${ROLES[slot.role].label.toLowerCase()}`);
     }
     row.classList.toggle('done', s.done);
+    el.closest('.card').classList.toggle('complete', entry.sets.every((x) => x.done));
     save();
   }
 
-  if (a === 'finish') {
-    const draft = getDraft(iso, ui.dow);
-    const session = finishWorkout(draft);
-    if (!session) { toast('Marca pelo menos uma série como feita ✓'); return; }
-    toast('Treino guardado 💪');
-    render(); window.scrollTo(0, 0);
+  if (a === 'flip-img') {
+    const n = el.dataset.name; ui.flip[n] = !ui.flip[n];
+    el.querySelector('img').src = imgUrl(LIB[n], ui.flip[n] ? 1 : 0);
   }
+  if (a === 'toggle-notes') { const t = el.closest('.card').querySelector('.notes'); t.hidden = !t.hidden; if (!t.hidden) t.focus(); }
+  if (a === 'plates') openPlates(el.dataset.name);
 
+  if (a === 'finish') {
+    const session = finishWorkout(getDraft(iso, ui.dow));
+    if (!session) { toast('Marca pelo menos uma série como feita ✓'); return; }
+    stopTimer(); petals(session.prs.length ? 60 : 36);
+    toast(session.prs.length ? `🏆 ${session.prs.length} ${session.prs.length === 1 ? 'recorde novo' : 'recordes novos'}!` : 'Treino guardado 🌸');
+    render(); window.scrollTo({ top: 0, behavior: 'smooth' });
+  }
   if (a === 'redo') { getDraft(iso, ui.dow); save(); render(); }
-
   if (a === 'prog-metric') { ui.progMetric = el.dataset.metric; render(); }
-
   if (a === 'delete-session') {
     if (!confirm('Apagar este treino do histórico?')) return;
-    db.sessions = db.sessions.filter((s) => s.id !== el.dataset.id);
-    save(); render(); toast('Treino apagado');
+    db.sessions = db.sessions.filter((s) => s.id !== el.dataset.id); save(); render(); toast('Treino apagado');
   }
 
   // --- Editor do plano ---
-  const dow = Number(el.dataset.dow), i = Number(el.dataset.i);
+  const idx = planIndex(), dow = Number(el.dataset.dow), i = Number(el.dataset.i);
+  const clearDrafts = (d) => { for (const k of Object.keys(db.drafts)) if (d === undefined || db.drafts[k].dow === d) delete db.drafts[k]; };
+  if (a === 'regen') {
+    if (!confirm('Gerar outro plano para estas 4 semanas? O plano atual é substituído (o histórico mantém-se).')) return;
+    db.plans[idx] = generatePlan(idx, planNames(db.plans[idx]));
+    clearDrafts(); save(); render(); toast('Plano novo gerado ✨');
+  }
   if (a === 'add-ex') {
-    db.plan.days[dow].exercises.push({ id: uid(), variants: ['Novo exercício'], sets: 3, repMin: 8, repMax: 12, fixed: false });
-    save(); render();
-    const all = document.querySelectorAll(`details.ex-edit`);
-    const added = [...all].filter((d) => d.querySelector(`[data-dow="${dow}"]`)).pop();
-    if (added) { added.open = true; added.scrollIntoView({ block: 'center' }); }
+    const used = new Set(planNames(db.plans[idx]));
+    const ex = LIBRARY.find((e) => !used.has(e.name)) || LIBRARY[0];
+    db.plans[idx].days[dow].push({ id: uid(), name: ex.name, role: 'volume', sets: 3, repMin: 12, repMax: 15 });
+    clearDrafts(dow); save(); render();
+    const list = [...document.querySelectorAll('details.ex-edit')].filter((d) => d.querySelector(`[data-dow="${dow}"]`));
+    const added = list.pop(); if (added) { added.open = true; added.scrollIntoView({ block: 'center' }); }
   }
   if (a === 'delete-ex') {
-    if (!confirm('Apagar este exercício do plano? (o histórico mantém-se)')) return;
-    db.plan.days[dow].exercises.splice(i, 1); save(); render();
+    if (!confirm('Apagar este exercício do plano?')) return;
+    db.plans[idx].days[dow].splice(i, 1); clearDrafts(dow); save(); render();
   }
   if (a === 'move-ex') {
-    const list = db.plan.days[dow].exercises, j = i + Number(el.dataset.dir);
+    const list = db.plans[idx].days[dow], j = i + Number(el.dataset.dir);
     if (j < 0 || j >= list.length) return;
-    [list[i], list[j]] = [list[j], list[i]]; save(); render();
-  }
-  if (a === 'reset-plan') {
-    if (!confirm('Repor o plano original? As tuas alterações ao plano perdem-se.')) return;
-    db.plan = clone(DEFAULT_PLAN); db.drafts = {}; save(); render(); toast('Plano reposto');
+    [list[i], list[j]] = [list[j], list[i]]; clearDrafts(dow); save(); render();
   }
   if (a === 'export') exportBackup();
   if (a === 'import') $('#ficheiro-import').click();
 });
 
-// Escrever nos campos de peso/reps do treino
 main.addEventListener('input', (ev) => {
   const inp = ev.target;
+  if (inp.dataset.note !== undefined) { db.notes[inp.dataset.note] = inp.value; save(); return; }
   if (!inp.dataset.field) return;
   const row = inp.closest('.set');
   const entry = getDraft(todayIso(), ui.dow).entries.find((e) => e.slotId === row.dataset.slot);
   const j = Number(row.dataset.set);
   entry.sets[j][inp.dataset.field] = inp.value.trim();
-  // Mudar o peso de uma série copia-o para as séries seguintes ainda por fazer
-  if (inp.dataset.field === 'w') {
+  if (inp.dataset.field === 'w') { // copia o peso para as séries seguintes por fazer
     const card = row.closest('.card');
     for (let k = j + 1; k < entry.sets.length; k++) {
       if (entry.sets[k].done) continue;
@@ -612,48 +929,41 @@ main.addEventListener('input', (ev) => {
   save();
 });
 
-// Alterações no editor do plano e nas definições (evento "change" = ao sair do campo)
 main.addEventListener('change', (ev) => {
   const el = ev.target;
   if (el.dataset.action === 'prog-exercise') { ui.progExercise = el.value; render(); return; }
 
   if (el.dataset.setting) {
     const k = el.dataset.setting;
-    if (k === 'startDate') { if (el.value) db.settings.startDate = isoDate(mondayOf(parseDate(el.value))); }
-    else if (k === 'increment') db.settings.increment = num(el.value) || 2.5;
-    else db.settings[k] = Math.max(k === 'deloadEvery' ? 0 : 1, parseInt(el.value, 10) || 0);
-    db.drafts = {}; // o plano da semana pode ter mudado
+    if (k === 'startDate') { if (el.value) db.settings.startDate = isoDate(mondayOf(parseDate(el.value))); db.drafts = {}; }
+    else if (k === 'sound') db.settings.sound = el.checked;
+    else if (k.startsWith('rest.')) db.settings.rest[k.slice(5)] = Math.max(10, parseInt(el.value, 10) || 60);
+    else db.settings[k] = num(el.value) ?? db.settings[k];
     save(); render(); toast('Definições guardadas');
     return;
   }
 
   if (el.dataset.edit) {
-    const dow = Number(el.dataset.dow), i = Number(el.dataset.i), k = el.dataset.edit;
-    if (k === 'dayName') { db.plan.days[dow].name = el.value.trim(); save(); toast('Guardado'); return; }
-    const slot = db.plan.days[dow].exercises[i];
-    if (k === 'variants') {
-      const v = el.value.split('\n').map((x) => x.trim()).filter(Boolean);
-      slot.variants = v.length ? v : ['Novo exercício'];
-    } else if (k === 'fixed') slot.fixed = el.checked;
+    const idx = planIndex(), dow = Number(el.dataset.dow), i = Number(el.dataset.i), k = el.dataset.edit;
+    const slot = db.plans[idx].days[dow][i];
+    if (k === 'name') { if (BANNED.test(el.value)) return toast('Esse exercício não é permitido'); slot.name = el.value; }
+    else if (k === 'role') slot.role = el.value;
     else slot[k] = Math.max(1, parseInt(el.value, 10) || 1);
     if (slot.repMin > slot.repMax) [slot.repMin, slot.repMax] = [slot.repMax, slot.repMin];
-    // Descarta rascunhos de hoje deste dia para refletirem o plano novo
     for (const key of Object.keys(db.drafts)) if (db.drafts[key].dow === dow) delete db.drafts[key];
     save();
-    const summary = el.closest('details').querySelector('summary');
-    summary.innerHTML = `${esc(slot.variants[0])} <span class="tag">${slot.sets}×${slot.repMin}–${slot.repMax}${slot.fixed ? ' · fixo' : ''}</span>`;
+    el.closest('details').querySelector('summary').innerHTML =
+      `<span class="role ${ROLES[slot.role].cls}">${ROLES[slot.role].label[0]}</span><span class="nm">${esc(slot.name)}</span><span class="tag">${slot.sets}×${slot.repMin}–${slot.repMax}</span>`;
     toast('Guardado');
   }
 });
 
 // ---------------------------------------------------------------------
-// 8. Backup: exportar e importar um ficheiro JSON
+// Backup
 // ---------------------------------------------------------------------
 async function exportBackup() {
-  const json = JSON.stringify(db, null, 2);
   const name = `treino-backup-${todayIso()}.json`;
-  const file = new File([json], name, { type: 'application/json' });
-  // No iPhone, a folha "Partilhar" permite guardar em Ficheiros/iCloud Drive
+  const file = new File([JSON.stringify(db, null, 2)], name, { type: 'application/json' });
   if (navigator.canShare && navigator.canShare({ files: [file] })) {
     try { await navigator.share({ files: [file], title: 'Backup do treino' }); return; }
     catch (e) { if (e.name === 'AbortError') return; }
@@ -664,46 +974,35 @@ async function exportBackup() {
   setTimeout(() => URL.revokeObjectURL(url), 2000);
   toast('Backup exportado');
 }
-
 $('#ficheiro-import').addEventListener('change', async (ev) => {
-  const f = ev.target.files[0];
-  ev.target.value = '';
+  const f = ev.target.files[0]; ev.target.value = '';
   if (!f) return;
   try {
     const data = JSON.parse(await f.text());
-    if (!data.plan || !Array.isArray(data.sessions)) throw new Error('formato');
+    if (!Array.isArray(data.sessions)) throw new Error('formato');
     if (!confirm(`Importar backup com ${data.sessions.length} treinos? Os dados atuais serão substituídos.`)) return;
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(data));
-    db = load();
-    render(); toast('Backup importado ✅');
-  } catch (e) {
-    toast('Ficheiro inválido');
-  }
+    db = data.version === 2 ? withDefaults(data) : migrateV1(data); // aceita backups da versão 1
+    save(); render(); toast('Backup importado ✅');
+  } catch (e) { toast('Ficheiro inválido'); }
 });
 
 // ---------------------------------------------------------------------
-// 9. Arranque
+// Arranque
 // ---------------------------------------------------------------------
 autoFinishOldDrafts();
 render();
+if (db.migratedFromV1 === todayIso() && !sessionStorage.getItem('migr')) {
+  sessionStorage.setItem('migr', '1');
+  toast(`Dados antigos migrados: ${db.sessions.length} ${db.sessions.length === 1 ? 'treino' : 'treinos'} ✅`);
+}
 
-// Se a app ficar aberta de um dia para o outro, volta ao treino do dia
 let lastDay = todayIso();
 document.addEventListener('visibilitychange', () => {
-  if (document.visibilityState === 'visible' && todayIso() !== lastDay) {
-    lastDay = todayIso();
-    ui.dow = new Date().getDay();
-    autoFinishOldDrafts();
-    render();
-  }
+  if (document.visibilityState !== 'visible') return;
+  if (timer.iv) tickTimer();
+  if (todayIso() !== lastDay) { lastDay = todayIso(); ui.dow = new Date().getDay(); autoFinishOldDrafts(); render(); }
 });
-
-// Pede ao browser para não apagar os dados quando há pouco espaço
 if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
-
-// Regista o service worker (é ele que faz a app funcionar offline)
 if ('serviceWorker' in navigator) {
-  window.addEventListener('load', () => {
-    navigator.serviceWorker.register('./sw.js').catch((e) => console.warn('SW falhou', e));
-  });
+  window.addEventListener('load', () => navigator.serviceWorker.register('./sw.js').catch((e) => console.warn('SW falhou', e)));
 }
