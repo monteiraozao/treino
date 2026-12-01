@@ -1,0 +1,52 @@
+<!doctype html>
+<html lang="pt-PT">
+<head>
+  <meta charset="utf-8">
+  <!-- viewport-fit=cover deixa a app ocupar o ecrã todo do iPhone (incluindo a zona do "notch") -->
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Treino</title>
+  <meta name="description" content="Plano de treino com registo de séries e progressão automática.">
+  <meta name="theme-color" content="#0f1115">
+
+  <!-- Manifest: diz ao browser o nome, ícones e cores da app instalável -->
+  <link rel="manifest" href="manifest.webmanifest">
+
+  <!-- Específico do iPhone (o Safari ainda usa estas tags) -->
+  <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-title" content="Treino">
+
+  <link rel="icon" type="image/png" href="icons/icon-192.png">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <header class="topbar">
+    <h1 id="titulo">Treino</h1>
+    <p id="subtitulo" class="sub"></p>
+  </header>
+
+  <!-- Cada separador é uma <section>; o JavaScript mostra só a ativa -->
+  <main>
+    <section id="view-treino" class="view"></section>
+    <section id="view-progresso" class="view" hidden></section>
+    <section id="view-plano" class="view" hidden></section>
+  </main>
+
+  <nav class="tabbar" aria-label="Separadores">
+    <button data-tab="treino" class="active"><span class="ico">🏋️</span>Treino</button>
+    <button data-tab="progresso"><span class="ico">📈</span>Progresso</button>
+    <button data-tab="plano"><span class="ico">📝</span>Plano</button>
+  </nav>
+
+  <div id="toast" role="status" aria-live="polite"></div>
+
+  <!-- Input escondido usado pelo botão "Importar backup" -->
+  <input type="file" id="ficheiro-import" accept="application/json,.json" hidden>
+
+  <!-- data.js tem o plano inicial; app.js tem toda a lógica -->
+  <script src="data.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>
