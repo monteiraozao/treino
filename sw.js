@@ -1,8 +1,8 @@
 // =====================================================================
 // Service worker: guarda a app em cache para funcionar offline.
-// IMPORTANTE: ao publicar alterações, sobe a versão (v2 → v3...).
+// IMPORTANTE: ao publicar alterações, sobe a versão (v3 → v4...).
 // =====================================================================
-const CACHE = 'treino-v2';
+const CACHE = 'treino-v3';
 const IMG_CACHE = 'treino-imagens-v1'; // imagens dos exercícios (não muda com as versões)
 
 const ASSETS = [
@@ -11,6 +11,7 @@ const ASSETS = [
   './style.css',
   './app.js',
   './library.js',
+  './extras.js',
   './manifest.webmanifest',
   './icons/apple-touch-icon.png',
   './icons/icon-192.png',

@@ -22,10 +22,14 @@ const BANNED = /thrust|bridge|hip raise/i; // nunca elevações de glúteos
 const IMG_BASE = 'https://raw.githubusercontent.com/yuhonas/free-exercise-db/main/exercises/';
 
 const ROLES = {
-  forca: { label: 'Força', cls: 'role-forca' },
-  hiper: { label: 'Hipertrofia', cls: 'role-hiper' },
-  volume: { label: 'Volume', cls: 'role-volume' },
+  // rir = repetições em reserva alvo (texto e intervalo numérico)
+  forca: { label: 'Força', cls: 'role-forca', rir: '2', rirMin: 2, rirMax: 2 },
+  hiper: { label: 'Hipertrofia', cls: 'role-hiper', rir: '1–2', rirMin: 1, rirMax: 2 },
+  volume: { label: 'Volume', cls: 'role-volume', rir: '0–1', rirMin: 0, rirMax: 1 },
 };
+const RIR_VALUES = [0, 1, 2, 3, 4]; // 4 = "4+"
+const rirStr = (v) => (v >= 4 ? '4+' : String(v));
+const hasRir = (v) => v !== null && v !== undefined && v !== '';
 
 const MUSCLE_PT = {
   chest: 'Peito', shoulders: 'Ombros', rear: 'Deltoide posterior', biceps: 'Bíceps', triceps: 'Tríceps',
@@ -132,6 +136,7 @@ function freshDb() {
     notes: {},     // notas por exercício
     sessions: [],  // treinos terminados
     drafts: {},    // treinos em curso
+    bodyweight: [], // peso corporal: [{ date, kg }]
   };
 }
 
@@ -212,7 +217,32 @@ function generatePlan(idx, avoid = []) {
       return { id: uid(), name: ex.name, role: t.role, sets: t.sets, repMin: t.reps[0], repMax: t.reps[1] };
     });
   }
-  return { n: idx + 1, start: planStart(idx), days, createdAt: todayIso() };
+  const plan = { n: idx + 1, start: planStart(idx), days, createdAt: todayIso() };
+  addRoutines(plan, db.plans[idx - 1]);
+  return plan;
+}
+
+// Aquecimento e alongamentos do plano: 4 de cada por dia, a preferir os
+// que não estavam no plano anterior. Os alongamentos seguem os músculos do dia.
+const DAY_TYPE = { 1: 'upper', 2: 'lower', 3: 'upper', 4: 'pull', 5: 'lower' };
+const shuffle = (arr) => arr.map((v) => [Math.random(), v]).sort((a, b) => a[0] - b[0]).map((x) => x[1]);
+const freshFirst = (arr, prev) => shuffle(arr).sort((a, b) => prev.has(a.name) - prev.has(b.name));
+function addRoutines(plan, prev) {
+  plan.warmup = {}; plan.stretch = {};
+  for (const dow of [1, 2, 3, 4, 5]) {
+    const prevW = new Set((prev && prev.warmup && prev.warmup[dow]) || []);
+    plan.warmup[dow] = freshFirst(MOBILITY.filter((m) => m.type.includes(DAY_TYPE[dow])), prevW).slice(0, 4).map((m) => m.name);
+
+    const { prim } = dayMuscles(plan.days[dow]);
+    const prevS = new Set((prev && prev.stretch && prev.stretch[dow]) || []);
+    const cands = freshFirst(STRETCHES.filter((x) => x.muscles.some((m) => prim.has(m))), prevS);
+    const chosen = [], covered = new Set();
+    for (const x of cands) { // 1.º: um alongamento por músculo ainda não coberto
+      if (chosen.length < 4 && x.muscles.some((m) => prim.has(m) && !covered.has(m))) { chosen.push(x); x.muscles.forEach((m) => covered.add(m)); }
+    }
+    for (const x of cands) if (chosen.length < 4 && !chosen.includes(x)) chosen.push(x);
+    plan.stretch[dow] = chosen.map((x) => x.name);
+  }
 }
 
 // Devolve o plano de um índice, gerando-o (e os anteriores) se faltar
@@ -223,6 +253,7 @@ function getPlan(idx) {
     for (let i = first; i <= idx; i++) if (!db.plans[i]) db.plans[i] = generatePlan(i);
     save();
   }
+  if (!db.plans[idx].warmup) { addRoutines(db.plans[idx], db.plans[idx - 1]); save(); } // planos antigos
   return db.plans[idx];
 }
 const isRestDay = (dow) => !TEMPLATES[dow];
@@ -275,9 +306,12 @@ function getDraft(iso, dow) {
     const startW = st.next ?? (last ? Math.max(...last.sets.map((s) => s.w || 0)) : '');
     return {
       slotId: slot.id, exercise: slot.name,
-      sets: Array.from({ length: slot.sets }, () => ({ w: startW === '' ? '' : kgStr(startW), r: '', done: false })),
+      sets: Array.from({ length: slot.sets }, () => ({ w: startW === '' ? '' : kgStr(startW), r: '', rir: null, done: false })),
     };
   });
+  draft.warmup ||= [];
+  draft.stretch ||= [];
+  draft.cardio ||= { machine: CARDIO_MACHINES[0], min: '12', done: false };
   db.drafts[key] = draft;
   return draft;
 }
@@ -292,7 +326,7 @@ function finishWorkout(draft) {
 
   for (const e of draft.entries) {
     const slot = slots.find((s) => s.id === e.slotId);
-    const sets = e.sets.filter((s) => s.done).map((s) => ({ w: num(s.w) ?? 0, r: num(s.r) ?? 0 }));
+    const sets = e.sets.filter((s) => s.done).map((s) => ({ w: num(s.w) ?? 0, r: num(s.r) ?? 0, rir: hasRir(s.rir) ? s.rir : null }));
     if (!slot || !sets.length) continue;
     entries.push({ slotId: e.slotId, exercise: e.exercise, role: slot.role, repMin: slot.repMin, repMax: slot.repMax, planned: e.sets.length, sets });
   }
@@ -309,14 +343,24 @@ function finishWorkout(draft) {
       else if (w === 0 && prev.r0 !== null && Math.max(...e.sets.map((s) => s.r)) > prev.r0) prs.push(`${e.exercise}: ${Math.max(...e.sets.map((s) => s.r))} repetições`);
     }
 
-    // Progressão
+    // Progressão (com RIR)
     const st = (db.exercises[e.exercise] ||= { below: 0 });
+    const tgt = ROLES[e.role] || ROLES.hiper;
+    const rirs = e.sets.map((s) => s.rir).filter(hasRir);
+    const easy = rirs.length > 0 && Math.min(...rirs) > tgt.rirMax; // sobrou mais do que o alvo em todas as séries registadas
     const allMax = e.sets.length >= e.planned && e.sets.every((s) => s.r >= e.repMax);
     const anyBelow = e.sets.some((s) => s.r < e.repMin);
+    const failedLow = e.sets.some((s) => s.r < e.repMin && s.rir === 0); // falha real abaixo do alvo
     if (allMax) {
-      st.next = round05(w + inc); st.below = 0;
-      st.hint = { type: 'up', text: `Chegaste ao máximo (${e.repMax} reps) em todas as séries. Sobe para ${fmtKg(st.next)} kg.` };
-      changes.push(`↑ ${e.exercise}: ${fmtKg(st.next)} kg`);
+      const step = easy ? inc * 2 : inc;
+      st.next = round05(w + step); st.below = 0;
+      st.hint = easy
+        ? { type: 'up', text: `Máximo de reps e ainda sobrava (RIR acima de ${tgt.rir}). Sobe mais: ${fmtKg(st.next)} kg (+${fmtKg(step)}).` }
+        : { type: 'up', text: `Chegaste ao máximo (${e.repMax} reps) em todas as séries. Sobe para ${fmtKg(st.next)} kg.` };
+      changes.push(`↑ ${e.exercise}: ${fmtKg(st.next)} kg${easy ? ' (subida maior)' : ''}`);
+    } else if (failedLow) {
+      st.next = w;
+      st.hint = { type: 'warn', text: `Chegaste à falha (RIR 0) abaixo de ${e.repMin} reps. Mantém ${fmtKg(w)} kg e tenta ganhar repetições.` };
     } else if (anyBelow) {
       st.below = (st.below || 0) + 1;
       if (st.below >= 2) {
@@ -333,6 +377,9 @@ function finishWorkout(draft) {
   const session = {
     id: uid(), date: draft.date, dow: draft.dow, dayName: DAY_NAMES[draft.dow],
     plan: planIndex(draft.date) + 1, week: weekInPlan(draft.date), entries, changes, prs,
+    warmup: (draft.warmup || []).filter(Boolean).length,
+    stretch: (draft.stretch || []).filter(Boolean).length,
+    cardio: draft.cardio && draft.cardio.done ? { machine: draft.cardio.machine, min: num(draft.cardio.min) || 0 } : null,
   };
   db.sessions.push(session);
   db.sessions.sort((a, b) => a.date.localeCompare(b.date));
@@ -440,8 +487,8 @@ function dayMuscles(slots) {
 
 function estimateMinutes(slots) {
   const r = db.settings.rest;
-  const secs = slots.reduce((t, s) => t + s.sets * (40 + (r[s.role] || 90)), 0) + slots.length * 60;
-  return Math.round(secs / 60);
+  const secs = slots.reduce((t, s) => t + s.sets * (40 + (r[s.role] || 90)), 0) + slots.length * 45;
+  return Math.round(secs / 60) + 10; // + ~5 min de aquecimento + ~5 min de alongamentos (cardio não conta)
 }
 
 // =====================================================================
@@ -496,10 +543,63 @@ function renderTreino() {
   }
 
   const draft = getDraft(iso, dow);
+  const plan = getPlan(planIndex(iso));
   view.innerHTML = `<div class="chips">${chips}</div>${todayCard}
+    ${rirInfo()}
+    ${warmupCard(plan.warmup[dow] || [], draft)}
     ${slots.map((slot, i) => exerciseCard(slot, draft.entries[i])).join('')}
+    ${stretchCard(plan.stretch[dow] || [], draft)}
+    ${CARDIO_DAYS.includes(dow) ? cardioCard(draft) : ''}
     <button class="btn btn-primary btn-block" data-action="finish">Terminar treino</button>
     <p class="small muted" style="text-align:center">Tudo o que escreves fica guardado automaticamente.</p>`;
+}
+
+function rirInfo() {
+  return `<details class="card info">
+    <summary><b>O que é o RIR?</b><span class="muted small">repetições em reserva</span></summary>
+    <p>RIR é quantas repetições ainda conseguias fazer, com boa técnica, quando paras a série. <b>RIR 0</b> = não dava para mais nenhuma (falha). <b>RIR 2</b> = ainda tinhas mais 2.</p>
+    <p>Alvos: <b>Força RIR 2</b> · <b>Hipertrofia RIR 1–2</b> · <b>Volume RIR 0–1</b> (a última série perto da falha).</p>
+    <p class="muted">Registar o RIR é opcional, mas ajuda: se fizeres o máximo de reps e ainda sobrar muito, a app sugere uma subida maior; se chegares à falha abaixo do alvo de reps, mantém o peso.</p>
+  </details>`;
+}
+
+function routineItem(kind, i, done, title, dose, desc, extra = '') {
+  return `<div class="routine ${done ? 'done' : ''}">
+    <button class="tick" data-action="tick" data-kind="${kind}" data-i="${i}" aria-label="Marcar como feito">✓</button>
+    <div class="routine-txt"><b>${esc(title)}</b> <span class="dose">${esc(dose)}</span><p>${esc(desc)}</p></div>${extra}
+  </div>`;
+}
+
+function warmupCard(names, draft) {
+  if (!names.length) return '';
+  const items = names.map((n, i) => {
+    const m = MOBILITY.find((x) => x.name === n) || { name: n, dose: '', desc: '' };
+    return routineItem('warmup', i, draft.warmup[i], m.name, m.dose, m.desc);
+  }).join('');
+  return `<div class="card routine-card"><div class="row"><h2 style="margin:0">Aquecimento</h2><span class="spacer"></span><span class="tag">~5 min · sem pesos</span></div>${items}</div>`;
+}
+
+function stretchCard(names, draft) {
+  if (!names.length) return '';
+  const items = names.map((n, i) => {
+    const x = STRETCHES.find((y) => y.name === n) || { name: n, side: false, desc: '' };
+    const btn = `<button class="btn btn-sm play" data-action="stretch-timer" data-i="${i}" data-side="${x.side ? 1 : 0}">▶ ${x.side ? '2×30 s' : '30 s'}</button>`;
+    return routineItem('stretch', i, draft.stretch[i], x.name, x.side ? '30 s por lado' : '30 s', x.desc, btn);
+  }).join('');
+  return `<div class="card routine-card"><div class="row"><h2 style="margin:0">Alongamentos</h2><span class="spacer"></span><span class="tag">~5 min · estáticos</span></div>${items}</div>`;
+}
+
+function cardioCard(draft) {
+  const c = draft.cardio;
+  return `<div class="card routine-card cardio ${c.done ? 'done' : ''}">
+    <div class="row"><h2 style="margin:0">Cardio leve</h2><span class="spacer"></span><span class="tag">opcional</span></div>
+    <p class="small muted" style="margin:6px 0 10px">10–15 min a intensidade moderada: consegues falar, mas não cantar. Não conta para a duração do treino.</p>
+    <div class="chips" style="margin:0 0 8px">${CARDIO_MACHINES.map((m) => `<button class="chip ${m === c.machine ? 'active' : ''}" data-action="cardio-machine" data-m="${esc(m)}">${esc(m)}</button>`).join('')}</div>
+    <div class="row">
+      <div class="inp" style="flex:1;position:relative"><input type="text" inputmode="numeric" data-cardio="min" value="${esc(c.min)}" aria-label="Minutos"><span class="unit">min</span></div>
+      <button class="btn ${c.done ? 'btn-primary' : ''}" data-action="cardio-done">${c.done ? '✓ Feito' : 'Marcar como feito'}</button>
+    </div>
+  </div>`;
 }
 
 function summaryCard(s) {
@@ -509,6 +609,7 @@ function summaryCard(s) {
       <p style="margin:0">${n} ${n === 1 ? 'exercício' : 'exercícios'} · ${s.entries.reduce((t, e) => t + e.sets.length, 0)} séries</p>
       ${s.prs && s.prs.length ? `<ul class="pr-list">${s.prs.map((p) => `<li>🏆 <b>Recorde!</b> ${esc(p)}</li>`).join('')}</ul>` : ''}
       ${s.changes && s.changes.length ? `<ul class="pr-list">${s.changes.map((c) => `<li>${esc(c)}</li>`).join('')}</ul>` : '<p class="small muted">Sem alterações de peso para a próxima vez.</p>'}
+      <p class="small muted" style="margin:8px 0 0">Aquecimento ${s.warmup || 0}/4 · Alongamentos ${s.stretch || 0}/4${s.cardio ? ` · Cardio: ${esc(s.cardio.machine)}, ${s.cardio.min} min` : ''}</p>
     </div>
     <div class="card">${sessionDetails(s, true)}</div>`;
 }
@@ -522,6 +623,7 @@ function exerciseCard(slot, entry) {
   const allDone = entry.sets.every((s) => s.done);
   const note = db.notes[slot.name] || '';
   const hasPlates = ex.equip === 'Barra' || ex.equip === 'Smith';
+  const tgt = ROLES[slot.role];
 
   const rows = entry.sets.map((s, j) => {
     const ls = last && last.sets[j];
@@ -530,7 +632,8 @@ function exerciseCard(slot, entry) {
       <div class="inp"><input type="text" inputmode="decimal" data-field="w" value="${esc(s.w)}" placeholder="${ls ? kgStr(ls.w) : '0'}" aria-label="Peso série ${j + 1}"><span>kg</span></div>
       <div class="inp"><input type="text" inputmode="numeric" data-field="r" value="${esc(s.r)}" placeholder="${ls ? ls.r : slot.repMax}" aria-label="Repetições série ${j + 1}"><span>reps</span></div>
       <button class="check" data-action="toggle-set" aria-label="Marcar série ${j + 1} como feita">✓</button>
-      ${ls ? `<div class="last">Última vez: ${fmtKg(ls.w)} kg × ${ls.r}</div>` : ''}
+      <div class="rir-row"><span>RIR</span>${RIR_VALUES.map((v) => `<button class="rir-b ${s.rir === v ? 'on' : ''}" data-action="rir" data-v="${v}">${rirStr(v)}</button>`).join('')}</div>
+      ${ls ? `<div class="last">Última vez: ${fmtKg(ls.w)} kg × ${ls.r}${hasRir(ls.rir) ? ` · RIR ${rirStr(ls.rir)}` : ''}</div>` : ''}
     </div>`;
   }).join('');
 
@@ -538,9 +641,9 @@ function exerciseCard(slot, entry) {
     <div class="ex-top">
       ${ex.img ? `<button class="thumb" data-action="flip-img" data-name="${esc(slot.name)}" aria-label="Ver posição inicial/final"><img src="${imgUrl(ex, frame)}" alt="" loading="lazy" onerror="this.parentNode.style.display='none'"></button>` : ''}
       <div class="ex-info">
-        <div class="badges"><span class="role ${ROLES[slot.role].cls}">${ROLES[slot.role].label}</span>${ex.equip ? `<span class="tag">${ex.equip}</span>` : ''}</div>
+        <div class="badges"><span class="role ${ROLES[slot.role].cls}">${ROLES[slot.role].label}</span><span class="tag tag-rir">RIR ${tgt.rir}</span>${ex.equip ? `<span class="tag">${ex.equip}</span>` : ''}</div>
         <h3>${esc(slot.name)}</h3>
-        <p class="ex-meta">${slot.sets} × ${slot.repMin}–${slot.repMax} reps · descanso ${fmtSec(rest)}${last ? '' : ' · primeira vez'}</p>
+        <p class="ex-meta">${slot.sets} × ${slot.repMin}–${slot.repMax} reps · descanso ${fmtSec(rest)}${last ? '' : ' · primeira vez'}${slot.role === 'volume' ? '<br>Última série perto da falha' : ''}</p>
       </div>
     </div>
     ${st.hint ? `<div class="hint hint-${st.hint.type}">${esc(st.hint.text)}</div>` : ''}
@@ -560,7 +663,7 @@ function renderProgresso() {
   setHeader('Progresso', `${db.sessions.length} treinos registados`);
   const view = $('#view-progresso');
   if (!db.sessions.length) {
-    view.innerHTML = `<div class="card rest-box"><div class="big">📈</div><h2>Ainda sem dados</h2><p class="muted">Termina o primeiro treino e o teu progresso aparece aqui.</p></div>`;
+    view.innerHTML = `${bodyweightCard()}<div class="card rest-box"><div class="big">📈</div><h2>Ainda sem treinos</h2><p class="muted">Termina o primeiro treino e o teu progresso aparece aqui.</p></div>`;
     return;
   }
   const names = [...new Set(db.sessions.flatMap((s) => s.entries.map((e) => e.exercise)))].sort((a, b) => a.localeCompare(b));
@@ -588,6 +691,7 @@ function renderProgresso() {
         <div class="stat"><b>${totalSets}</b><span>séries</span></div>
       </div>
     </div>
+    ${bodyweightCard()}
     <div class="card">
       <label class="field">Exercício
         <select data-action="prog-exercise">${names.map((n) => `<option ${n === ui.progExercise ? 'selected' : ''}>${esc(n)}</option>`).join('')}</select>
@@ -605,6 +709,99 @@ function renderProgresso() {
     </div>
     ${allPrs.length ? `<div class="card"><h2>🏆 Recordes pessoais</h2><ul class="pr-list" style="margin:0">${allPrs.slice(0, 10).map((x) => `<li><span class="muted">${fmtDate(x.date)}</span> · ${esc(x.p)}</li>`).join('')}</ul></div>` : ''}
     <div class="card"><h2>Histórico de treinos</h2>${[...db.sessions].reverse().map((s) => sessionDetails(s)).join('')}</div>`;
+}
+
+// ---------------------------------------------------------------------
+// PESO CORPORAL: registo, gráfico com média semanal e ritmo por mês
+// ---------------------------------------------------------------------
+const MONTHS_LONG = ['janeiro', 'fevereiro', 'março', 'abril', 'maio', 'junho', 'julho', 'agosto', 'setembro', 'outubro', 'novembro', 'dezembro'];
+const avg = (a) => a.reduce((t, x) => t + x, 0) / a.length;
+
+function weeklyAverages(bw) {
+  const weeks = {};
+  for (const e of bw) (weeks[isoDate(mondayOf(parseDate(e.date)))] ||= []).push(e.kg);
+  return Object.keys(weeks).sort().map((wk) => ({ date: addDays(wk, 3), kg: avg(weeks[wk]) }));
+}
+
+// Ritmo em kg/mês: reta de regressão sobre os registos dos últimos 35 dias
+function monthlyRate(bw) {
+  const last = bw.length ? bw[bw.length - 1].date : null;
+  if (!last) return null;
+  const pts = bw.filter((e) => (parseDate(last) - parseDate(e.date)) / 864e5 <= 35);
+  if (pts.length < 3) return null;
+  const xs = pts.map((e) => parseDate(e.date) / 864e5), ys = pts.map((e) => e.kg);
+  if (Math.max(...xs) - Math.min(...xs) < 14) return null;
+  const mx = avg(xs), my = avg(ys);
+  const slope = xs.reduce((t, x, i) => t + (x - mx) * (ys[i] - my), 0) / xs.reduce((t, x) => t + (x - mx) ** 2, 0);
+  return slope * 30.4;
+}
+
+function bodyweightCard() {
+  const bw = db.bodyweight;
+  const form = `<div class="bw-form">
+      <div class="inp"><input id="bw-kg" type="text" inputmode="decimal" placeholder="ex. 75,4" aria-label="Peso corporal"><span class="unit">kg</span></div>
+      <input id="bw-date" type="date" value="${todayIso()}" aria-label="Data">
+      <button class="btn btn-primary" data-action="bw-add">Registar</button>
+    </div>
+    <p class="small muted" style="margin:6px 0 0">Pesa-te 1–2 vezes por semana, de manhã, antes de comer.</p>`;
+  if (!bw.length) return `<div class="card"><h2>Peso corporal</h2>${form}</div>`;
+
+  const weekly = weeklyAverages(bw);
+  const rate = monthlyRate(bw);
+  // Média de cada mês e diferença para o mês anterior
+  const months = {};
+  for (const e of bw) (months[e.date.slice(0, 7)] ||= []).push(e.kg);
+  const mkeys = Object.keys(months).sort();
+  const mrows = mkeys.slice(-4).map((k) => {
+    const i = mkeys.indexOf(k), a = avg(months[k]);
+    const d = i > 0 ? a - avg(months[mkeys[i - 1]]) : null;
+    return `<li><span>${MONTHS_LONG[Number(k.slice(5)) - 1]}</span><b>${fmtKg(Math.round(a * 10) / 10)} kg</b><span class="muted">${d === null ? '' : (d >= 0 ? '+' : '') + fmtKg(Math.round(d * 10) / 10) + ' kg'}</span></li>`;
+  }).reverse().join('');
+
+  let note = '';
+  if (rate !== null && rate > 1.5) note = 'Estás a subir mais depressa do que +0,5–1 kg por mês. Pode ser mais gordura do que músculo; talvez valha a pena comer um pouco menos.';
+  else if (rate !== null && rate < 0) note = 'O peso está a descer. Para ganhar massa, o objetivo é cerca de +0,5–1 kg por mês; talvez precises de comer um pouco mais.';
+
+  const recent = [...bw].reverse().slice(0, 5).map((e) =>
+    `<li><span class="muted">${fmtDate(e.date, true)}</span><b>${fmtKg(e.kg)} kg</b><button class="btn-x" data-action="bw-del" data-date="${e.date}" aria-label="Apagar">✕</button></li>`).join('');
+
+  return `<div class="card">
+    <h2>Peso corporal</h2>
+    ${form}
+    ${bwChart(bw, weekly)}
+    <div class="stats">
+      <div class="stat"><b>${fmtKg(bw[bw.length - 1].kg)} kg</b><span>Último</span></div>
+      <div class="stat"><b>${fmtKg(Math.round(weekly[weekly.length - 1].kg * 10) / 10)} kg</b><span>Média da semana</span></div>
+      <div class="stat"><b>${rate === null ? '—' : (rate >= 0 ? '+' : '') + fmtKg(Math.round(rate * 10) / 10)}</b><span>kg / mês</span></div>
+    </div>
+    ${note ? `<p class="note-soft">${note}</p>` : ''}
+    <ul class="bw-list">${mrows}</ul>
+    <details class="hist"><summary class="small">Últimos registos</summary><ul class="bw-list">${recent}</ul></details>
+  </div>`;
+}
+
+function bwChart(bw, weekly) {
+  const W = 340, H = 160, L = 34, R = 10, T = 12, B = 24;
+  const t = (iso) => parseDate(iso).getTime();
+  const all = bw.map((e) => e.kg);
+  let min = Math.min(...all), max = Math.max(...all);
+  if (max - min < 2) { const m = (max + min) / 2; min = m - 1; max = m + 1; }
+  const pad = (max - min) * 0.15; min -= pad; max += pad;
+  let t0 = t(bw[0].date), t1 = t(bw[bw.length - 1].date);
+  if (t1 === t0) { t0 -= 3 * 864e5; t1 += 3 * 864e5; }
+  const x = (iso) => L + ((t(iso) - t0) / (t1 - t0)) * (W - L - R);
+  const y = (v) => T + (H - T - B) * (1 - (v - min) / (max - min));
+  let grid = '';
+  for (let k = 0; k <= 3; k++) {
+    const v = min + ((max - min) * k) / 3;
+    grid += `<line class="grid" x1="${L}" x2="${W - R}" y1="${y(v)}" y2="${y(v)}"/><text class="axis" x="${L - 6}" y="${y(v) + 4}" text-anchor="end">${fmtKg(Math.round(v * 10) / 10)}</text>`;
+  }
+  const dots = bw.map((e) => `<circle class="bw-dot" cx="${x(e.date)}" cy="${y(e.kg)}" r="3"><title>${fmtDate(e.date)}: ${fmtKg(e.kg)} kg</title></circle>`).join('');
+  const wk = weekly.filter((w) => t(w.date) >= t0 && t(w.date) <= t1);
+  const wline = wk.length > 1 ? `<polyline class="line" points="${wk.map((w) => `${x(w.date)},${y(w.kg)}`).join(' ')}"/>` : '';
+  const labels = `<text class="axis" x="${L}" y="${H - 6}">${fmtDate(bw[0].date)}</text><text class="axis" x="${W - R}" y="${H - 6}" text-anchor="end">${fmtDate(bw[bw.length - 1].date)}</text>`;
+  return `<svg class="chart" viewBox="0 0 ${W} ${H}" role="img" aria-label="Gráfico do peso corporal">${grid}${dots}${wline}${labels}</svg>
+    <p class="legend"><span class="lg-dot"></span>registos <span class="lg-line"></span>média semanal</p>`;
 }
 
 function chartSvg(points) {
@@ -630,7 +827,8 @@ function chartSvg(points) {
 }
 
 function sessionDetails(s, open = false) {
-  const items = s.entries.map((e) => `<li><b>${esc(e.exercise)}</b>: ${e.sets.map((x) => `${fmtKg(x.w)}×${x.r}`).join(', ')}</li>`).join('');
+  const items = s.entries.map((e) => `<li><b>${esc(e.exercise)}</b>: ${e.sets.map((x) => `${fmtKg(x.w)}×${x.r}${hasRir(x.rir) ? ` @${rirStr(x.rir)}` : ''}`).join(', ')}</li>`).join('')
+    + (s.cardio ? `<li>Cardio: ${esc(s.cardio.machine)}, ${s.cardio.min} min</li>` : '');
   return `<details class="hist" ${open ? 'open' : ''}>
     <summary><b>${fmtDate(s.date, true)}</b> <span>${esc(s.dayName || DIAS[s.dow])}</span>${s.plan ? ` <span class="tag">Plano ${s.plan}</span>` : ''}${s.prs && s.prs.length ? ' 🏆' : ''}</summary>
     <ul>${items}</ul>
@@ -723,7 +921,7 @@ function renderPlano() {
 // Usa a hora de fim (e não um contador), por isso continua certo mesmo
 // que o ecrã se apague ou mudes de app.
 // =====================================================================
-const timer = { end: 0, total: 0, label: '', iv: null, rang: false };
+const timer = { end: 0, total: 0, label: '', iv: null, rang: false, mid: false, midRang: false, onDone: null };
 let audioCtx = null;
 function unlockAudio() {
   try {
@@ -731,10 +929,10 @@ function unlockAudio() {
     if (audioCtx.state === 'suspended') audioCtx.resume();
   } catch (e) { /* sem som */ }
 }
-function beep() {
-  if (navigator.vibrate) navigator.vibrate([200, 100, 200]);
+function beep(short = false) {
+  if (navigator.vibrate) navigator.vibrate(short ? 150 : [200, 100, 200]);
   if (!db.settings.sound || !audioCtx) return;
-  [0, 0.25, 0.5].forEach((t, i) => {
+  (short ? [0] : [0, 0.25, 0.5]).forEach((t, i) => {
     const o = audioCtx.createOscillator(), g = audioCtx.createGain();
     o.type = 'sine'; o.frequency.value = i === 2 ? 1046 : 784;
     g.gain.setValueAtTime(0.0001, audioCtx.currentTime + t);
@@ -744,18 +942,21 @@ function beep() {
     o.start(audioCtx.currentTime + t); o.stop(audioCtx.currentTime + t + 0.25);
   });
 }
-function startTimer(seconds, label) {
+function startTimer(seconds, label, opts = {}) {
   timer.total = seconds; timer.end = Date.now() + seconds * 1000; timer.label = label; timer.rang = false;
+  timer.mid = !!opts.mid; timer.midRang = false; timer.onDone = opts.onDone || null;
   $('#timer').hidden = false; $('#timer').classList.remove('finished');
   clearInterval(timer.iv); timer.iv = setInterval(tickTimer, 250); tickTimer();
 }
 function tickTimer() {
   const left = Math.max(0, (timer.end - Date.now()) / 1000);
   $('#timer-left').textContent = fmtSec(Math.ceil(left));
+  if (timer.mid && !timer.midRang && left <= timer.total / 2) { timer.midRang = true; beep(true); timer.label = 'Troca de lado'; }
   $('#timer-label').textContent = left > 0 ? timer.label : 'Vamos lá!';
   $('#timer-arc').style.strokeDashoffset = String(97.4 * (1 - left / timer.total));
   if (left <= 0 && !timer.rang) {
     timer.rang = true; beep(); $('#timer').classList.add('finished');
+    if (timer.onDone) { const f = timer.onDone; timer.onDone = null; f(); }
     setTimeout(() => { if (timer.rang) stopTimer(); }, 6000);
   }
 }
@@ -860,6 +1061,42 @@ main.addEventListener('click', (ev) => {
     save();
   }
 
+  if (a === 'rir') {
+    const row = el.closest('.set');
+    const entry = getDraft(iso, ui.dow).entries.find((e) => e.slotId === row.dataset.slot);
+    const s = entry.sets[Number(row.dataset.set)];
+    const v = Number(el.dataset.v);
+    s.rir = s.rir === v ? null : v; // tocar outra vez apaga
+    row.querySelectorAll('.rir-b').forEach((b) => b.classList.toggle('on', Number(b.dataset.v) === s.rir));
+    save();
+  }
+  if (a === 'tick') {
+    const d = getDraft(iso, ui.dow), k = el.dataset.kind, i = Number(el.dataset.i);
+    d[k][i] = !d[k][i];
+    el.closest('.routine').classList.toggle('done', d[k][i]);
+    save();
+  }
+  if (a === 'stretch-timer') {
+    unlockAudio();
+    const i = Number(el.dataset.i), side = el.dataset.side === '1';
+    const item = el.closest('.routine');
+    startTimer(side ? 60 : 30, side ? 'Alongamento · lado 1' : 'Alongamento', {
+      mid: side,
+      onDone: () => { const d = getDraft(todayIso(), ui.dow); d.stretch[i] = true; item.classList.add('done'); save(); },
+    });
+  }
+  if (a === 'cardio-machine') { getDraft(iso, ui.dow).cardio.machine = el.dataset.m; save(); render(); }
+  if (a === 'cardio-done') { const c = getDraft(iso, ui.dow).cardio; c.done = !c.done; save(); render(); }
+  if (a === 'bw-add') {
+    const kg = num($('#bw-kg').value), date = $('#bw-date').value || todayIso();
+    if (!kg || kg < 30 || kg > 300) { toast('Escreve um peso válido'); return; }
+    db.bodyweight = db.bodyweight.filter((e) => e.date !== date); // um registo por dia
+    db.bodyweight.push({ date, kg });
+    db.bodyweight.sort((a, b) => a.date.localeCompare(b.date));
+    save(); render(); toast('Peso registado');
+  }
+  if (a === 'bw-del') { db.bodyweight = db.bodyweight.filter((e) => e.date !== el.dataset.date); save(); render(); }
+
   if (a === 'flip-img') {
     const n = el.dataset.name; ui.flip[n] = !ui.flip[n];
     el.querySelector('img').src = imgUrl(LIB[n], ui.flip[n] ? 1 : 0);
@@ -913,6 +1150,7 @@ main.addEventListener('click', (ev) => {
 main.addEventListener('input', (ev) => {
   const inp = ev.target;
   if (inp.dataset.note !== undefined) { db.notes[inp.dataset.note] = inp.value; save(); return; }
+  if (inp.dataset.cardio) { getDraft(todayIso(), ui.dow).cardio.min = inp.value.trim(); save(); return; }
   if (!inp.dataset.field) return;
   const row = inp.closest('.set');
   const entry = getDraft(todayIso(), ui.dow).entries.find((e) => e.slotId === row.dataset.slot);

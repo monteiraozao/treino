@@ -237,3 +237,45 @@ details.ex-edit[open] summary { margin-bottom: 12px; }
   font-size: 14px; font-weight: 600; transition: .25s; max-width: 90vw; text-align: center;
 }
 #toast.show { opacity: 1; transform: translate(-50%, 0); }
+
+/* ---------- RIR ---------- */
+.tag-rir { background: var(--sakura-soft); color: #a3354f; }
+.rir-row { grid-column: 2 / 5; display: flex; align-items: center; gap: 5px; margin-top: 2px; }
+.rir-row span { font-size: 11px; font-weight: 700; color: var(--muted); letter-spacing: .04em; width: 30px; }
+.rir-b { flex: 1; border: 0; border-radius: 9px; background: var(--card-2); color: var(--muted); font-size: 13px; font-weight: 600; padding: 6px 0; transition: background .15s, color .15s, transform .15s; }
+.rir-b.on { background: var(--ink); color: #fff; transform: scale(1.04); }
+details.info { padding: 14px 18px; }
+details.info summary { gap: 10px; }
+details.info summary::after { content: "›"; margin-left: auto; color: var(--muted); font-size: 20px; line-height: 1; transition: transform .2s; }
+details.info p { font-size: 14px; margin: 10px 0 0; }
+
+/* ---------- Aquecimento, alongamentos e cardio ---------- */
+.routine-card h2 { font-size: 18px; }
+.routine { display: flex; gap: 12px; align-items: center; padding: 10px 0; border-top: 1px solid var(--line); margin-top: 6px; }
+.routine:first-of-type { margin-top: 10px; }
+.routine-txt { flex: 1; min-width: 0; font-size: 15px; }
+.routine-txt p { margin: 2px 0 0; font-size: 13px; color: var(--muted); }
+.dose { font-size: 12px; color: #a3354f; background: var(--sakura-soft); padding: 2px 8px; border-radius: 999px; white-space: nowrap; font-weight: 600; }
+.tick { flex: 0 0 36px; height: 36px; border-radius: 50%; border: 2px solid var(--line); background: #fff; color: transparent; font-size: 16px; transition: .2s; }
+.routine.done .tick { background: var(--laca); border-color: var(--laca); color: #fff; animation: pop .35s ease; }
+.routine.done .routine-txt b { text-decoration: line-through; text-decoration-color: var(--sakura); }
+.play { flex: 0 0 auto; background: var(--laca-soft); color: var(--laca); font-weight: 600; }
+.cardio .inp input { padding-right: 46px; text-align: right; font-weight: 600; }
+.unit { position: absolute; right: 12px; top: 50%; transform: translateY(-50%); color: var(--muted); font-size: 13px; pointer-events: none; }
+
+/* ---------- Peso corporal ---------- */
+.bw-form { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 8px; align-items: center; }
+.bw-form .btn { grid-column: 1 / -1; }
+.bw-form input { min-width: 0; }
+.bw-form .inp { position: relative; }
+.bw-form .inp input { padding-right: 36px; text-align: right; font-weight: 600; }
+.bw-form input[type="date"] { min-height: 44px; font-size: 15px; }
+.chart .bw-dot { fill: var(--sakura); stroke: #fff; stroke-width: 1.5; }
+.legend { display: flex; gap: 8px; align-items: center; font-size: 12px; color: var(--muted); margin: 4px 0 0; }
+.lg-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--sakura); display: inline-block; }
+.lg-line { width: 16px; height: 3px; border-radius: 2px; background: var(--laca); display: inline-block; margin-left: 8px; }
+.bw-list { list-style: none; padding: 0; margin: 10px 0 0; }
+.bw-list li { display: flex; gap: 10px; align-items: center; padding: 7px 0; border-top: 1px solid var(--line); font-size: 14px; }
+.bw-list li span:first-child { flex: 1; text-transform: capitalize; }
+.btn-x { border: 0; background: none; color: var(--muted); font-size: 14px; padding: 4px 8px; }
+.note-soft { font-size: 13px; color: var(--muted); background: var(--card-2); border-radius: 12px; padding: 9px 12px; margin: 10px 0 0; }
