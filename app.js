@@ -122,7 +122,6 @@ const LIB = Object.fromEntries(LIBRARY.map((e) => [e.name, e]));
 const RETIRED = {
   'Reverse Hyperextension': { groups: ['lowerback'], muscles: ['lowerback'] },
   'Chest Supported T-Bar Row': { groups: ['row_heavy', 'row'], muscles: ['upperback'] },
-  'Standing Leg Curl': { groups: ['ham', 'legcurl'], muscles: ['hamstrings'] },
 };
 const imgUrl = (ex, frame = 0) => (ex && ex.img ? `${IMG_BASE}${ex.img}/${frame}.jpg` : '');
 

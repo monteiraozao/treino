@@ -13,7 +13,7 @@ const path = require('path');
 const { chromium } = require('playwright');
 
 const APP = 'file://' + path.resolve(__dirname, '..', 'index.html');
-const UNCOMMON = /reverse hyper|glute ham|\bghd\b|belt squat|sled|tren[oó]|pendulum|chest supported t-bar|standing leg curl/i;
+const UNCOMMON = /reverse hyper|glute ham|\bghd\b|belt squat|sled|tren[oó]|pendulum|chest supported t-bar/i;
 
 (async () => {
   const browser = await chromium.launch();

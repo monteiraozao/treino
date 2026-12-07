@@ -2,7 +2,7 @@
 // groups = em que "vagas" do plano o exercício pode entrar.
 // NUNCA incluir hip thrust / glute bridge nem walking lunges (o gerador também os bloqueia).
 // Sem máquinas especiais pouco comuns: reverse hyperextension, GHD (glute ham raise),
-// belt squat, sled/trenó, pendulum squat, T-bar com apoio de peito, leg curl de pé…
+// belt squat, sled/trenó, pendulum squat, T-bar com apoio de peito…
 // (se um plano antigo ainda tiver um destes, é trocado sozinho — ver RETIRED no app.js).
 // Cadência (tempo), opcional por exercício — ver tempoFor() no app.js:
 //   tempo: "estica" (pausa 1 s na posição esticada), "gemeos" (pausa 1–2 s em
@@ -121,6 +121,7 @@ const LIBRARY = [
   {"name": "Dumbbell Stiff-Legged Deadlift", "groups": ["hinge", "ham"], "equip": "Halteres", "type": "Composto", "muscles": ["hamstrings"], "sec": ["glutes", "lowerback"], "img": "Stiff-Legged_Dumbbell_Deadlift", "tempo": "estica"},
   {"name": "Lever Lying Leg Curl", "groups": ["ham", "legcurl"], "equip": "Máquina", "type": "Isolamento", "muscles": ["hamstrings"], "sec": [], "img": "Lying_Leg_Curls", "tempo": "estica"},
   {"name": "Lever Seated Leg Curl", "groups": ["ham", "legcurl"], "equip": "Máquina", "type": "Isolamento", "muscles": ["hamstrings"], "sec": [], "img": "Seated_Leg_Curl", "tempo": "estica", "words": "puxar"},
+  {"name": "Standing Leg Curl", "groups": ["ham", "legcurl"], "equip": "Máquina", "type": "Isolamento", "muscles": ["hamstrings"], "sec": [], "img": "Standing_Leg_Curl", "tempo": "estica"},
   {"name": "Plate Hyperextension", "groups": ["lowerback"], "equip": "Peso corporal", "type": "Composto", "muscles": ["lowerback"], "sec": ["hamstrings", "glutes"], "img": "Hyperextensions_With_No_Hyperextension_Bench"},
   {"name": "45° Hyperextension", "groups": ["lowerback"], "equip": "Peso corporal", "type": "Composto", "muscles": ["lowerback"], "sec": ["glutes", "hamstrings"], "img": "Hyperextensions_Back_Extensions"},
   {"name": "Cable Pull Through", "groups": ["ham"], "equip": "Polia", "type": "Composto", "muscles": ["hamstrings"], "sec": ["glutes", "lowerback"], "img": "Pull_Through", "tempo": "estica"},
