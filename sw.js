@@ -1,8 +1,8 @@
 // =====================================================================
 // Service worker: guarda a app em cache para funcionar offline.
-// IMPORTANTE: ao publicar alterações, sobe a versão (v5 → v6...).
+// IMPORTANTE: ao publicar alterações, sobe a versão (v6 → v7...).
 // =====================================================================
-const CACHE = 'treino-v6';
+const CACHE = 'treino-v7';
 const IMG_CACHE = 'treino-imagens-v1'; // imagens dos exercícios (não muda com as versões)
 
 const ASSETS = [
@@ -20,7 +20,9 @@ const ASSETS = [
 ];
 
 self.addEventListener('install', (event) => {
-  event.waitUntil(caches.open(CACHE).then((c) => c.addAll(ASSETS)));
+  // cache: 'reload' obriga a ir à rede: sem isto o browser podia encher a
+  // cache nova com os ficheiros ANTIGOS da sua cache HTTP (era o que acontecia).
+  event.waitUntil(caches.open(CACHE).then((c) => c.addAll(ASSETS.map((u) => new Request(u, { cache: 'reload' })))));
   self.skipWaiting();
 });
 
@@ -46,10 +48,14 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  // Ficheiros da app: responde com a cache e atualiza em segundo plano
+  // Ficheiros da app: rede primeiro (versão mais recente); cache só sem rede
   event.respondWith(caches.open(CACHE).then(async (c) => {
-    const cached = await c.match(req, { ignoreSearch: true });
-    const network = fetch(req).then((res) => { if (res.ok) c.put(req, res.clone()); return res; }).catch(() => cached);
-    return cached || network;
+    try {
+      const res = await fetch(req, { cache: 'no-cache' });
+      if (res.ok) c.put(req, res.clone());
+      return res;
+    } catch (e) {
+      return (await c.match(req, { ignoreSearch: true })) || Response.error();
+    }
   }));
 });

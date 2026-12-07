@@ -1,6 +1,6 @@
 // Biblioteca de exercícios (gerada a partir da free-exercise-db, domínio público).
 // groups = em que "vagas" do plano o exercício pode entrar.
-// NUNCA incluir hip thrust / glute bridge (o gerador também os bloqueia).
+// NUNCA incluir hip thrust / glute bridge nem walking lunges (o gerador também os bloqueia).
 // Cadência (tempo), opcional por exercício — ver tempoFor() no app.js:
 //   tempo: "estica" (pausa 1 s na posição esticada), "gemeos" (pausa 1–2 s em
 //          baixo), "corpo" (pull-ups/dips: desce 2–3 s, sobe sem balanço),
@@ -106,7 +106,6 @@ const LIBRARY = [
   {"name": "Narrow Stance Leg Press", "groups": ["quad_hyp"], "equip": "Máquina", "type": "Composto", "muscles": ["quads"], "sec": ["calves", "glutes", "hamstrings"], "img": "Narrow_Stance_Leg_Press"},
   {"name": "Dumbbell Split Squat", "groups": ["quad_hyp"], "equip": "Halteres", "type": "Composto", "muscles": ["quads"], "sec": ["glutes", "hamstrings"], "img": "Split_Squat_with_Dumbbells"},
   {"name": "Dumbbell Lunge", "groups": ["quad_hyp"], "equip": "Halteres", "type": "Composto", "muscles": ["quads"], "sec": ["calves", "glutes", "hamstrings"], "img": "Dumbbell_Lunges"},
-  {"name": "Barbell Walking Lunge", "groups": ["quad_hyp"], "equip": "Barra", "type": "Composto", "muscles": ["quads"], "sec": ["calves", "glutes", "hamstrings"], "img": "Barbell_Walking_Lunge"},
   {"name": "Smith Split Squat", "groups": ["quad_hyp"], "equip": "Smith", "type": "Composto", "muscles": ["quads"], "sec": ["calves", "glutes", "hamstrings"], "img": "Smith_Single-Leg_Split_Squat"},
   {"name": "Dumbbell Step-Up", "groups": ["quad_hyp"], "equip": "Halteres", "type": "Composto", "muscles": ["quads"], "sec": ["calves", "glutes", "hamstrings"], "img": "Dumbbell_Step_Ups"},
   {"name": "Goblet Squat", "groups": ["quad_hyp"], "equip": "Halteres", "type": "Composto", "muscles": ["quads"], "sec": ["calves", "glutes", "hamstrings", "lowerback"], "img": "Dumbbell_Squat"},

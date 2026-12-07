@@ -18,7 +18,8 @@ const DIAS_CURTOS = ['Dom', 'Seg', 'Ter', 'Qua', 'Qui', 'Sex', 'Sáb'];
 const ORDEM_DIAS = [1, 2, 3, 4, 5, 6, 0];
 const DAY_NAMES = { 1: 'Upper', 2: 'Lower', 3: 'Push', 4: 'Pull', 5: 'Legs' };
 const WEEKS_PER_PLAN = 4;
-const BANNED = /thrust|bridge|hip raise/i; // nunca elevações de glúteos
+const BANNED = /thrust|bridge|hip raise|walking lunge|afundos? a andar/i; // nunca elevações de glúteos nem walking lunges
+const DATA_VERSION = 3; // v3: planos refeitos com as regras dos compostos pesados
 const IMG_BASE = 'https://raw.githubusercontent.com/yuhonas/free-exercise-db/main/exercises/';
 
 const ROLES = {
@@ -206,7 +207,7 @@ function tempoBlock(name, role) {
 // ---------------------------------------------------------------------
 function freshDb() {
   return {
-    version: 2,
+    version: DATA_VERSION,
     settings: {
       startDate: isoDate(mondayOf(new Date())), // Segunda-feira da semana 1 do plano 1
       increment: 2.5,
@@ -254,7 +255,12 @@ function migrateV1(old) {
 function load() {
   try {
     const raw = localStorage.getItem(STORAGE_KEY);
-    if (raw) return withDefaults(JSON.parse(raw));
+    if (raw) {
+      const d = withDefaults(JSON.parse(raw));
+      // Formato antigo: os planos atuais/futuros são refeitos em getPlan (histórico mantém-se)
+      if ((d.version || 2) < DATA_VERSION) { for (const p of Object.values(d.plans || {})) delete p.rules; d.version = DATA_VERSION; }
+      return d;
+    }
     const old = localStorage.getItem(OLD_KEY);
     if (old) { const m = migrateV1(JSON.parse(old)); localStorage.setItem(STORAGE_KEY, JSON.stringify(m)); return m; }
   } catch (e) { console.warn('Erro a ler dados', e); }
@@ -290,7 +296,7 @@ const planNames = (plan) => (plan ? Object.values(plan.days).flat().map((s) => s
 //     movimento pesado 2 vezes (ex. 2 supinos pesados).
 // Se o plano gerado falhar, é gerado de novo.
 // ---------------------------------------------------------------------
-const RULES_VERSION = 2; // sobe quando as regras mudam: o plano atual é refeito
+const RULES_VERSION = 3; // sobe quando as regras mudam: o plano atual é refeito
 const LEG_PATTERNS = ['squat', 'hinge'];
 const PATTERN_PT = { squat: 'agachamento', hinge: 'peso morto', hpress: 'supino', vpress: 'press de ombros', row: 'remada', vpull: 'puxada' };
 const DAY_PATTERN = { 2: 'hinge', 5: 'squat' }; // padrão principal obrigatório nos dias de pernas
@@ -495,26 +501,25 @@ function getPlan(idx) {
     for (let i = first; i <= idx; i++) if (!db.plans[i]) db.plans[i] = generatePlan(i);
     save();
   }
-  if (idx >= planIndex() && db.plans[idx].rules !== RULES_VERSION) refreshPlanRules(idx);
+  if (idx >= planIndex() && (db.plans[idx].rules !== RULES_VERSION || !planIsValid(db.plans[idx]))) refreshPlanRules(idx);
   if (!db.plans[idx].warmup) { addRoutines(db.plans[idx], db.plans[idx - 1]); save(); } // planos antigos
   if (!db.plans[idx].dropsets) { addDropsets(db.plans[idx], db.plans[idx - 1]); save(); } // planos de antes dos dropsets
   return db.plans[idx];
 }
-// Regras novas: refaz o plano atual (ou futuro). Os dias de pernas são sempre
-// gerados de novo; os outros só se não cumprirem as regras (assim o treino de
-// hoje, se já estiver válido, não muda). Histórico e pesos ficam intactos,
-// porque estão guardados por nome do exercício.
+// Regras novas (ou plano inválido): refaz o plano atual/futuro. Só fica igual
+// um dia válido com um treino já começado (para não estragar o treino em curso).
+// Histórico e pesos ficam intactos, porque estão guardados por nome do exercício.
 function refreshPlanRules(idx) {
   const old = db.plans[idx];
   const bad = planProblems(old);
+  const started = new Set(Object.values(db.drafts).filter((d) => draftStarted(d) && planIndex(d.date) === idx).map((d) => d.dow));
   const keep = {};
-  for (const dow of [1, 2, 3, 4, 5]) if (!DAY_PATTERN[dow] && !bad[dow] && old.days[dow]) keep[dow] = old.days[dow];
-  const plan = generatePlan(idx, [], keep, old); // mantém aquecimento/alongamentos/dropsets dos dias que não mudam
+  for (const dow of [1, 2, 3, 4, 5]) if (started.has(dow) && !bad[dow] && old.days[dow]) keep[dow] = old.days[dow];
+  const plan = generatePlan(idx, [], keep, old);
   const redone = [1, 2, 3, 4, 5].filter((d) => !keep[d]);
-  if (!old.dropsets) addDropsets(plan, db.plans[idx - 1], Object.keys(keep).map(Number));
   Object.assign(plan, { n: old.n, start: old.start, createdAt: old.createdAt, refreshedAt: todayIso() });
   db.plans[idx] = plan;
-  for (const k of Object.keys(db.drafts)) if (redone.includes(db.drafts[k].dow) && !draftStarted(db.drafts[k])) delete db.drafts[k];
+  for (const k of Object.keys(db.drafts)) if (redone.includes(db.drafts[k].dow)) delete db.drafts[k];
   save();
 }
 const draftStarted = (d) => (d.entries || []).some((e) => e.sets.some((s) => s.done));
@@ -1456,19 +1461,26 @@ main.addEventListener('click', (ev) => {
   }
   if (a === 'add-ex') {
     const used = new Set(planNames(db.plans[idx]));
-    const ex = LIBRARY.find((e) => !used.has(e.name)) || LIBRARY[0];
+    const ok = (e) => !BANNED.test(e.name) && !dayProblems(dow, [...db.plans[idx].days[dow], { name: e.name, role: 'volume' }]).length;
+    const ex = LIBRARY.find((e) => !used.has(e.name) && ok(e)) || LIBRARY.find(ok);
+    if (!ex) return toast('Não há exercícios que cumpram as regras');
     db.plans[idx].days[dow].push({ id: uid(), name: ex.name, role: 'volume', sets: 3, repMin: 12, repMax: 15 });
     clearDrafts(dow); save(); render();
     const list = [...document.querySelectorAll('details.ex-edit')].filter((d) => d.querySelector(`[data-dow="${dow}"]`));
     const added = list.pop(); if (added) { added.open = true; added.scrollIntoView({ block: 'center' }); }
   }
   if (a === 'delete-ex') {
+    const errs = dayProblems(dow, db.plans[idx].days[dow].filter((_, j) => j !== i));
+    if (errs.length) return toast(`⚠️ Não dá: ${errs[0]}`);
     if (!confirm('Apagar este exercício do plano?')) return;
     db.plans[idx].days[dow].splice(i, 1); clearDrafts(dow); save(); render();
   }
   if (a === 'move-ex') {
     const list = db.plans[idx].days[dow], j = i + Number(el.dataset.dir);
     if (j < 0 || j >= list.length) return;
+    const trial = [...list]; [trial[i], trial[j]] = [trial[j], trial[i]];
+    const errs = dayProblems(dow, trial);
+    if (errs.length) return toast(`⚠️ Não dá: ${errs[0]}`);
     [list[i], list[j]] = [list[j], list[i]]; clearDrafts(dow); save(); render();
   }
   if (a === 'export') exportBackup();
@@ -1519,8 +1531,13 @@ main.addEventListener('change', (ev) => {
   if (el.dataset.edit) {
     const idx = planIndex(), dow = Number(el.dataset.dow), i = Number(el.dataset.i), k = el.dataset.edit;
     const slot = db.plans[idx].days[dow][i];
-    if (k === 'name') { if (BANNED.test(el.value)) return toast('Esse exercício não é permitido'); slot.name = el.value; }
-    else if (k === 'role') slot.role = el.value;
+    if (k === 'name' || k === 'role') {
+      if (k === 'name' && BANNED.test(el.value)) { el.value = slot.name; return toast('Esse exercício não é permitido'); }
+      const trial = db.plans[idx].days[dow].map((s, j) => (j === i ? { ...s, [k]: el.value } : s));
+      const errs = dayProblems(dow, trial);
+      if (errs.length) { el.value = slot[k]; return toast(`⚠️ Não dá: ${errs[0]}`); }
+      slot[k] = el.value;
+    }
     else if (k === 'drop') slot.drop = el.checked;
     else slot[k] = Math.max(1, parseInt(el.value, 10) || 1);
     if (slot.drop && !canDropset(slot.name, slot.role, true)) slot.drop = false; // nunca em barra/força
@@ -1529,9 +1546,7 @@ main.addEventListener('change', (ev) => {
     for (const key of Object.keys(db.drafts)) if (db.drafts[key].dow === dow) delete db.drafts[key];
     save();
     if (k === 'name' || k === 'role') {
-      render(); restoreOpenEditor(dow, i);
-      const errs = dayProblems(dow, db.plans[idx].days[dow]);
-      toast(errs.length ? `⚠️ Guardado, mas ${errs[0]}` : 'Guardado');
+      render(); restoreOpenEditor(dow, i); toast('Guardado');
       return;
     }
     el.closest('details').querySelector('summary').innerHTML =
@@ -1592,5 +1607,14 @@ document.addEventListener('visibilitychange', () => {
 });
 if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
 if ('serviceWorker' in navigator) {
-  window.addEventListener('load', () => navigator.serviceWorker.register('./sw.js').catch((e) => console.warn('SW falhou', e)));
+  // Quando uma versão nova do service worker assume o controlo, recarrega uma vez
+  // para correr logo o código novo (antes ficava a versão antiga até à abertura seguinte).
+  const hadController = !!navigator.serviceWorker.controller;
+  let reloaded = false;
+  navigator.serviceWorker.addEventListener('controllerchange', () => {
+    if (!hadController || reloaded) return;
+    reloaded = true; location.reload();
+  });
+  window.addEventListener('load', () => navigator.serviceWorker.register('./sw.js', { updateViaCache: 'none' })
+    .then((reg) => reg.update()).catch((e) => console.warn('SW falhou', e)));
 }
