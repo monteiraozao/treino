@@ -296,3 +296,14 @@ details.tempo[open] > summary::after { transform: none; content: "✕"; font-siz
 .tempo-legend div { background: var(--card, #fff); border-radius: 8px; padding: 6px 2px; }
 .tempo-legend b { display: block; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 16px; }
 .tempo-legend span { display: block; font-size: 10px; color: var(--muted); line-height: 1.25; }
+
+/* ---------- Dropsets ---------- */
+.tag-drop { background: var(--laca-soft); color: var(--laca); font-weight: 600; }
+.drop-note { font-size: 12.5px; color: var(--laca); background: var(--laca-soft); border-radius: 12px; padding: 8px 12px; margin: 8px 0 2px; line-height: 1.35; }
+.set.drop { border-top: 1px dashed var(--line); padding: 6px 0 6px 14px; grid-template-columns: 26px 1fr 1fr 50px; }
+.set.drop .n { color: var(--laca); font-size: 16px; }
+.set.drop .inp input { min-height: 40px; }
+.set.drop .check { height: 40px; }
+.set.drop .last { color: #a3354f; }
+.drop-hist { color: var(--laca); white-space: nowrap; }
+.checkline.muted { color: var(--muted); font-size: 13px; }

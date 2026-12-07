@@ -28,6 +28,7 @@ Web app instalável para registar treinos no iPhone. Funciona offline e guarda t
 - **RIR** (repetições em reserva): alvo por tipo (força 2, hipertrofia 1–2, volume 0–1). Em cada série podes registar o RIR que sentiste (0, 1, 2, 3, 4+). Máximo de reps com RIR acima do alvo → subida de peso maior (2× o incremento). Falha (RIR 0) abaixo do mínimo de reps → mantém o peso.
 - **Aquecimento** (~5 min) e **alongamentos** (~5 min, 30 s cada, com temporizador): 4 de cada por dia, escolhidos com o plano e mudam de 4 em 4 semanas.
 - **Cardio leve** (opcional) à Segunda, Quarta e Quinta: máquina, minutos e feito. Não conta para a duração.
+- **Dropsets**: em cada treino, 1–2 exercícios de volume/isolamento (máquinas, polias, halteres) têm um dropset na **última série**. Nunca em exercícios de força nem com barra/Smith (agachamento, supino, peso morto, remada com barra), nem em peso corporal ou abdominais. A app sugere os pesos: **Drop 1** = −25% até perto da falha; **Drop 2** (opcional) = mais −25%. Arredonda ao incremento do equipamento (2,5 kg em máquinas e polias; 1 kg nos halteres até 10 kg, 2 kg acima). Os drops aparecem como sub-linhas da última série (peso + reps + ✓). Sem descanso entre os drops: o temporizador não arranca na última série nem no 1.º drop, só depois do último. Os drops ficam no histórico mas não contam para a progressão. São escolhidos com o plano (rodam de 4 em 4 semanas) e podem ser ligados/desligados no editor do plano.
 - **Peso corporal** (separador Progresso): gráfico com média semanal, média por mês e ritmo em kg/mês (objetivo +0,5–1 kg/mês).
 
 ## Dados e migração
@@ -37,7 +38,7 @@ Os dados ficam no `localStorage` com a chave `planoTreino.v2`. Na primeira abert
 ## Publicar uma versão nova
 
 1. Altera os ficheiros.
-2. Sobe a versão em `sw.js` (`treino-v3` → `treino-v4`).
+2. Sobe a versão em `sw.js` (`treino-v5` → `treino-v6`).
 3. Faz commit e push para `main`. O GitHub Pages publica em 1–2 minutos.
 4. No iPhone, abre a app duas vezes (a 1.ª descarrega a versão nova, a 2.ª mostra-a).
 

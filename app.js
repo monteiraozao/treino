@@ -300,8 +300,23 @@ function generatePlan(idx, avoid = []) {
       return { id: uid(), name: ex.name, role: t.role, sets: t.sets, repMin: t.reps[0], repMax: t.reps[1] };
     });
   }
+  // Cada treino precisa de pelo menos um exercício onde caiba um dropset:
+  // se não houver, troca o último exercício de hipertrofia/volume por um que dê.
+  for (const dow of [1, 2, 3, 4, 5]) {
+    if (days[dow].some((s) => canDropset(s.name, s.role, true))) continue;
+    TEMPLATES[dow].some((t, i) => {
+      const j = TEMPLATES[dow].length - 1 - i, tj = TEMPLATES[dow][j];
+      if (tj.role === 'forca') return false;
+      const pool = LIBRARY.filter((e) => !BANNED.test(e.name) && !used.has(e.name) && tj.groups.some((g) => e.groups.includes(g)) && canDropset(e.name, tj.role));
+      if (!pool.length) return false;
+      const ex = pick(pool.filter((e) => !exclude.has(e.name)).length ? pool.filter((e) => !exclude.has(e.name)) : pool);
+      used.add(ex.name); days[dow][j].name = ex.name;
+      return true;
+    });
+  }
   const plan = { n: idx + 1, start: planStart(idx), days, createdAt: todayIso() };
   addRoutines(plan, db.plans[idx - 1]);
+  addDropsets(plan, db.plans[idx - 1]);
   return plan;
 }
 
@@ -328,6 +343,69 @@ function addRoutines(plan, prev) {
   }
 }
 
+// ---------------------------------------------------------------------
+// DROPSETS: em cada treino, 1–2 exercícios de volume/isolamento têm um
+// dropset na ÚLTIMA série. Depois da série normal: -25% até perto da falha
+// e, opcional, mais -25%. Sem descanso entre os drops.
+//   Só máquinas, polias e halteres (isolamento). Nunca barra/Smith, nunca
+//   peso corporal, nunca exercícios de força, nem abdominais/oblíquos.
+//   Escolhidos com o plano, por isso rodam de 4 em 4 semanas.
+// ---------------------------------------------------------------------
+const DROP_EQUIP = ['Máquina', 'Polia', 'Halteres'];
+const DROP_PCT = 0.25;
+function canDropset(name, role, allowCore = false) {
+  const ex = LIB[name];
+  if (!ex || role === 'forca' || !DROP_EQUIP.includes(ex.equip)) return false;
+  if (ex.muscles.some((m) => m === 'abs' || m === 'obliques')) {
+    // abdominais só como último recurso, e só crunch em máquina/polia (nunca anti-rotação)
+    return allowCore && ex.type === 'Isolamento' && ex.equip !== 'Halteres' && !ex.tempo;
+  }
+  if (ex.type === 'Isolamento') return true;
+  return ex.equip !== 'Halteres'; // compostos só em máquina/polia (ex. leg press, puxada)
+}
+// Pontuação: volume+isolamento primeiro, depois hipertrofia+isolamento, depois máquinas compostas
+function dropScore(slot) {
+  const ex = LIB[slot.name];
+  return (slot.role === 'volume' ? 2 : 0) + (ex.type === 'Isolamento' ? 2 : 0) + Math.random() * 1.5;
+}
+function addDropsets(plan, prev) {
+  for (const dow of [1, 2, 3, 4, 5]) {
+    const slots = plan.days[dow];
+    slots.forEach((s) => { delete s.drop; });
+    // Músculos que já tiveram dropset neste dia no plano anterior ficam para o fim (rodar)
+    const prevMuscles = new Set(((prev && prev.days[dow]) || []).filter((s) => s.drop).map((s) => (LIB[s.name] || {}).muscles?.[0]));
+    let ok = slots.filter((s) => canDropset(s.name, s.role));
+    if (!ok.length) ok = slots.filter((s) => canDropset(s.name, s.role, true)); // último recurso: abdominal em máquina/polia
+    const cands = ok
+      .map((s) => ({ s, score: dropScore(s) - (prevMuscles.has(LIB[s.name].muscles[0]) ? 1.5 : 0) }))
+      .sort((a, b) => b.score - a.score);
+    const n = cands.length >= 2 && Math.random() < 0.5 ? 2 : Math.min(1, cands.length);
+    const muscles = new Set();
+    for (const { s } of cands) { // de preferência 2 músculos diferentes
+      if (muscles.size >= n) break;
+      const m = LIB[s.name].muscles[0];
+      if (muscles.has(m) && cands.length > n) continue;
+      s.drop = true; muscles.add(m);
+    }
+  }
+  plan.dropsets = true;
+}
+// Incremento do equipamento para arredondar os pesos dos drops
+function dropStep(name, w) {
+  const eq = (LIB[name] || {}).equip;
+  if (eq === 'Halteres') return w <= 10 ? 1 : 2;
+  return 2.5; // máquinas e polias
+}
+// Peso do drop a partir do peso anterior: -25%, arredondado, sempre mais leve
+function dropWeight(name, prevW) {
+  if (!prevW || prevW <= 0) return null;
+  const step = dropStep(name, prevW * (1 - DROP_PCT));
+  let w = Math.round((prevW * (1 - DROP_PCT)) / step) * step;
+  if (w >= prevW) w = prevW - step;
+  w = Math.round(w * 100) / 100;
+  return w > 0 ? w : null;
+}
+
 // Devolve o plano de um índice, gerando-o (e os anteriores) se faltar
 function getPlan(idx) {
   if (!db.plans[idx]) {
@@ -337,6 +415,7 @@ function getPlan(idx) {
     save();
   }
   if (!db.plans[idx].warmup) { addRoutines(db.plans[idx], db.plans[idx - 1]); save(); } // planos antigos
+  if (!db.plans[idx].dropsets) { addDropsets(db.plans[idx], db.plans[idx - 1]); save(); } // planos de antes dos dropsets
   return db.plans[idx];
 }
 const isRestDay = (dow) => !TEMPLATES[dow];
@@ -346,7 +425,7 @@ const daySlots = (dow, iso = todayIso()) => (isRestDay(dow) ? [] : getPlan(planI
 function lastPerformance(name) {
   for (let i = db.sessions.length - 1; i >= 0; i--) {
     const e = db.sessions[i].entries.find((x) => x.exercise === name);
-    if (e) return { date: db.sessions[i].date, sets: e.sets };
+    if (e) return { date: db.sessions[i].date, sets: e.sets, drops: e.drops || [] };
   }
   return null;
 }
@@ -378,18 +457,24 @@ function weekStreak() {
 // 3. Treino em curso (rascunho guardado a cada toque)
 // ---------------------------------------------------------------------
 const draftKey = (iso, dow) => `${iso}|${dow}`;
+const newDrops = () => [{ w: '', r: '', done: false }, { w: '', r: '', done: false }]; // 2.º drop é opcional
 function getDraft(iso, dow) {
   const key = draftKey(iso, dow);
   const draft = db.drafts[key] || { date: iso, dow, entries: [] };
   draft.entries = daySlots(dow, iso).map((slot) => {
     const ex = draft.entries.find((e) => e.slotId === slot.id && e.exercise === slot.name);
-    if (ex && ex.sets.length === slot.sets) return ex;
+    if (ex && ex.sets.length === slot.sets) {
+      if (slot.drop && !ex.drops) ex.drops = newDrops();
+      if (!slot.drop) delete ex.drops;
+      return ex;
+    }
     const st = db.exercises[slot.name] || {};
     const last = lastPerformance(slot.name);
     const startW = st.next ?? (last ? Math.max(...last.sets.map((s) => s.w || 0)) : '');
     return {
       slotId: slot.id, exercise: slot.name,
       sets: Array.from({ length: slot.sets }, () => ({ w: startW === '' ? '' : kgStr(startW), r: '', rir: null, done: false })),
+      ...(slot.drop ? { drops: newDrops() } : {}),
     };
   });
   draft.warmup ||= [];
@@ -411,7 +496,9 @@ function finishWorkout(draft) {
     const slot = slots.find((s) => s.id === e.slotId);
     const sets = e.sets.filter((s) => s.done).map((s) => ({ w: num(s.w) ?? 0, r: num(s.r) ?? 0, rir: hasRir(s.rir) ? s.rir : null }));
     if (!slot || !sets.length) continue;
-    entries.push({ slotId: e.slotId, exercise: e.exercise, role: slot.role, repMin: slot.repMin, repMax: slot.repMax, planned: e.sets.length, sets });
+    const drops = (e.drops || []).filter((d) => d.done).map((d) => ({ w: num(d.w) ?? 0, r: num(d.r) ?? 0 }));
+    // Os drops ficam no histórico mas não contam para a progressão nem para os recordes
+    entries.push({ slotId: e.slotId, exercise: e.exercise, role: slot.role, repMin: slot.repMin, repMax: slot.repMax, planned: e.sets.length, sets, ...(drops.length ? { drops } : {}) });
   }
   if (!entries.length) return null;
 
@@ -570,7 +657,7 @@ function dayMuscles(slots) {
 
 function estimateMinutes(slots) {
   const r = db.settings.rest;
-  const secs = slots.reduce((t, s) => t + s.sets * (40 + (r[s.role] || 90)), 0) + slots.length * 45;
+  const secs = slots.reduce((t, s) => t + s.sets * (40 + (r[s.role] || 90)) + (s.drop ? 60 : 0), 0) + slots.length * 45;
   return Math.round(secs / 60) + 10; // + ~5 min de aquecimento + ~5 min de alongamentos (cardio não conta)
 }
 
@@ -718,15 +805,15 @@ function exerciseCard(slot, entry) {
       <div class="rir-row"><span>RIR</span>${RIR_VALUES.map((v) => `<button class="rir-b ${s.rir === v ? 'on' : ''}" data-action="rir" data-v="${v}">${rirStr(v)}</button>`).join('')}</div>
       ${ls ? `<div class="last">Última vez: ${fmtKg(ls.w)} kg × ${ls.r}${hasRir(ls.rir) ? ` · RIR ${rirStr(ls.rir)}` : ''}</div>` : ''}
     </div>`;
-  }).join('');
+  }).join('') + (entry.drops ? dropRows(slot, entry, last) : '');
 
   return `<article class="card ex ${allDone ? 'complete' : ''}" data-card="${slot.id}">
     <div class="ex-top">
       ${ex.img ? `<button class="thumb" data-action="flip-img" data-name="${esc(slot.name)}" aria-label="Ver posição inicial/final"><img src="${imgUrl(ex, frame)}" alt="" loading="lazy" onerror="this.parentNode.style.display='none'"></button>` : ''}
       <div class="ex-info">
-        <div class="badges"><span class="role ${ROLES[slot.role].cls}">${ROLES[slot.role].label}</span><span class="tag tag-rir">RIR ${tgt.rir}</span>${ex.equip ? `<span class="tag">${ex.equip}</span>` : ''}</div>
+        <div class="badges"><span class="role ${ROLES[slot.role].cls}">${ROLES[slot.role].label}</span><span class="tag tag-rir">RIR ${tgt.rir}</span>${entry.drops ? '<span class="tag tag-drop">Dropset</span>' : ''}${ex.equip ? `<span class="tag">${ex.equip}</span>` : ''}</div>
         <h3>${esc(slot.name)}</h3>
-        <p class="ex-meta">${slot.sets} × ${slot.repMin}–${slot.repMax} reps · descanso ${fmtSec(rest)}${last ? '' : ' · primeira vez'}${slot.role === 'volume' ? '<br>Última série perto da falha' : ''}</p>
+        <p class="ex-meta">${slot.sets} × ${slot.repMin}–${slot.repMax} reps · descanso ${fmtSec(rest)}${last ? '' : ' · primeira vez'}${entry.drops ? '<br>Última série + dropset' : slot.role === 'volume' ? '<br>Última série perto da falha' : ''}</p>
       </div>
     </div>
     ${tempoBlock(slot.name, slot.role)}
@@ -738,6 +825,38 @@ function exerciseCard(slot, entry) {
     </div>
     <textarea class="notes" data-note="${esc(slot.name)}" placeholder="Ex.: banco na posição 4, pega média…" ${note ? '' : 'hidden'}>${esc(note)}</textarea>
   </article>`;
+}
+
+// Pesos sugeridos dos drops: a partir do peso da última série (escrito,
+// ou o sugerido) e do 1.º drop para o 2.º.
+function dropSuggestions(slot, entry, last) {
+  const ls = entry.sets[entry.sets.length - 1];
+  const lastPh = last && last.sets[entry.sets.length - 1] ? last.sets[entry.sets.length - 1].w : null;
+  const base = num(ls.w) ?? lastPh;
+  const d1 = dropWeight(slot.name, base);
+  const d2 = dropWeight(slot.name, num(entry.drops[0].w) ?? d1);
+  return [d1, d2];
+}
+function dropRows(slot, entry, last) {
+  const sug = dropSuggestions(slot, entry, last);
+  const labels = ['Drop 1 · −25%, até perto da falha', 'Drop 2 · opcional, mais −25%'];
+  const rows = entry.drops.map((d, k) => {
+    const ld = last && last.drops && last.drops[k];
+    return `<div class="set drop ${d.done ? 'done' : ''}" data-slot="${slot.id}" data-drop="${k}">
+      <span class="n">↘</span>
+      <div class="inp"><input type="text" inputmode="decimal" data-field="w" value="${esc(d.w)}" placeholder="${sug[k] ? kgStr(sug[k]) : '0'}" aria-label="Peso drop ${k + 1}"><span>kg</span></div>
+      <div class="inp"><input type="text" inputmode="numeric" data-field="r" value="${esc(d.r)}" placeholder="${ld ? ld.r : ''}" aria-label="Repetições drop ${k + 1}"><span>reps</span></div>
+      <button class="check" data-action="toggle-drop" aria-label="Marcar drop ${k + 1} como feito">✓</button>
+      <div class="last">${labels[k]}${ld ? ` · última vez ${fmtKg(ld.w)} kg × ${ld.r}` : ''}</div>
+    </div>`;
+  }).join('');
+  return `<div class="drop-note"><b>Dropset</b> na última série: logo a seguir, sem descanso entre os drops, só o tempo de mudar o peso.</div>${rows}`;
+}
+// Atualiza os pesos sugeridos dos drops quando mudas o peso
+function refreshDropHints(card, slot, entry) {
+  if (!entry.drops || !card) return;
+  const sug = dropSuggestions(slot, entry, lastPerformance(slot.name));
+  sug.forEach((w, k) => { const inp = card.querySelector(`.set[data-drop="${k}"] [data-field="w"]`); if (inp) inp.placeholder = w ? kgStr(w) : '0'; });
 }
 
 // =====================================================================
@@ -911,7 +1030,7 @@ function chartSvg(points) {
 }
 
 function sessionDetails(s, open = false) {
-  const items = s.entries.map((e) => `<li><b>${esc(e.exercise)}</b>: ${e.sets.map((x) => `${fmtKg(x.w)}×${x.r}${hasRir(x.rir) ? ` @${rirStr(x.rir)}` : ''}`).join(', ')}</li>`).join('')
+  const items = s.entries.map((e) => `<li><b>${esc(e.exercise)}</b>: ${e.sets.map((x) => `${fmtKg(x.w)}×${x.r}${hasRir(x.rir) ? ` @${rirStr(x.rir)}` : ''}`).join(', ')}${e.drops && e.drops.length ? ` <span class="drop-hist">↘ drop ${e.drops.map((x) => `${fmtKg(x.w)}×${x.r}`).join(' → ')}</span>` : ''}</li>`).join('')
     + (s.cardio ? `<li>Cardio: ${esc(s.cardio.machine)}, ${s.cardio.min} min</li>` : '');
   return `<details class="hist" ${open ? 'open' : ''}>
     <summary><b>${fmtDate(s.date, true)}</b> <span>${esc(s.dayName || DIAS[s.dow])}</span>${s.plan ? ` <span class="tag">Plano ${s.plan}</span>` : ''}${s.prs && s.prs.length ? ' 🏆' : ''}</summary>
@@ -942,7 +1061,7 @@ function renderPlano() {
     const sets = slots.reduce((t, x) => t + x.sets, 0);
     const items = slots.map((slot, i) => `
       <details class="ex-edit">
-        <summary><span class="role ${ROLES[slot.role].cls}">${ROLES[slot.role].label[0]}</span><span class="nm">${esc(slot.name)}</span><span class="tag">${slot.sets}×${slot.repMin}–${slot.repMax}</span></summary>
+        <summary><span class="role ${ROLES[slot.role].cls}">${ROLES[slot.role].label[0]}</span><span class="nm">${esc(slot.name)}</span>${slot.drop ? '<span class="tag tag-drop">↘</span>' : ''}<span class="tag">${slot.sets}×${slot.repMin}–${slot.repMax}</span></summary>
         <label class="field">Exercício<select data-edit="name" data-dow="${d}" data-i="${i}">${libraryOptions(slot.name)}</select></label>
         <label class="field">Tipo<select data-edit="role" data-dow="${d}" data-i="${i}">
           ${Object.entries(ROLES).map(([k, r]) => `<option value="${k}" ${k === slot.role ? 'selected' : ''}>${r.label}</option>`).join('')}</select></label>
@@ -951,6 +1070,7 @@ function renderPlano() {
           <label class="field">Reps mín.<input type="number" inputmode="numeric" min="1" data-edit="repMin" data-dow="${d}" data-i="${i}" value="${slot.repMin}"></label>
           <label class="field">Reps máx.<input type="number" inputmode="numeric" min="1" data-edit="repMax" data-dow="${d}" data-i="${i}" value="${slot.repMax}"></label>
         </div>
+        <label class="checkline ${canDropset(slot.name, slot.role, true) ? '' : 'muted'}"><input type="checkbox" data-edit="drop" data-dow="${d}" data-i="${i}" ${slot.drop ? 'checked' : ''} ${canDropset(slot.name, slot.role, true) ? '' : 'disabled'}> Dropset na última série${canDropset(slot.name, slot.role, true) ? '' : ' (só máquinas, polias e halteres; não em força)'}</label>
         <div class="row">
           <button class="btn btn-sm" data-action="move-ex" data-dir="-1" data-dow="${d}" data-i="${i}">↑</button>
           <button class="btn btn-sm" data-action="move-ex" data-dir="1" data-dow="${d}" data-i="${i}">↓</button>
@@ -1138,10 +1258,33 @@ main.addEventListener('click', (ev) => {
         if (s[f] === '' && inp.placeholder) { s[f] = inp.placeholder; inp.value = s[f]; }
       }
       const isLast = entry.sets.every((x) => x.done);
-      startTimer(db.settings.rest[slot.role] || 90, isLast ? 'Próx. exercício' : `Descanso ${ROLES[slot.role].label.toLowerCase()}`);
+      const lastRow = Number(row.dataset.set) === entry.sets.length - 1;
+      if (entry.drops && lastRow && !entry.drops[0].done) { stopTimer(); toast('↘ Dropset: baixa o peso e continua já, sem descanso'); }
+      else startTimer(db.settings.rest[slot.role] || 90, isLast ? 'Próx. exercício' : `Descanso ${ROLES[slot.role].label.toLowerCase()}`);
     }
     row.classList.toggle('done', s.done);
     el.closest('.card').classList.toggle('complete', entry.sets.every((x) => x.done));
+    save();
+  }
+
+  if (a === 'toggle-drop') {
+    unlockAudio();
+    const row = el.closest('.set');
+    const entry = getDraft(iso, ui.dow).entries.find((e) => e.slotId === row.dataset.slot);
+    const slot = daySlots(ui.dow).find((s) => s.id === row.dataset.slot);
+    const k = Number(row.dataset.drop), d = entry.drops[k];
+    d.done = !d.done;
+    if (d.done) {
+      for (const f of ['r', 'w']) {
+        const inp = row.querySelector(`[data-field="${f}"]`);
+        if (d[f] === '' && inp.placeholder) { d[f] = inp.placeholder; inp.value = d[f]; }
+      }
+      // Entre drops não há descanso; só depois do último drop vem o descanso para o próximo exercício
+      if (k === entry.drops.length - 1) startTimer(db.settings.rest[slot.role] || 90, 'Próx. exercício');
+      else { stopTimer(); toast('↘ Agora o 2.º drop (opcional): muda o peso e vai'); }
+    }
+    row.classList.toggle('done', d.done);
+    if (k === 0) refreshDropHints(row.closest('.card'), slot, entry);
     save();
   }
 
@@ -1238,6 +1381,12 @@ main.addEventListener('input', (ev) => {
   if (!inp.dataset.field) return;
   const row = inp.closest('.set');
   const entry = getDraft(todayIso(), ui.dow).entries.find((e) => e.slotId === row.dataset.slot);
+  const slot = daySlots(ui.dow).find((s) => s.id === row.dataset.slot);
+  if (row.dataset.drop !== undefined) { // linha de drop
+    entry.drops[Number(row.dataset.drop)][inp.dataset.field] = inp.value.trim();
+    if (inp.dataset.field === 'w') refreshDropHints(row.closest('.card'), slot, entry);
+    save(); return;
+  }
   const j = Number(row.dataset.set);
   entry.sets[j][inp.dataset.field] = inp.value.trim();
   if (inp.dataset.field === 'w') { // copia o peso para as séries seguintes por fazer
@@ -1247,6 +1396,7 @@ main.addEventListener('input', (ev) => {
       entry.sets[k].w = inp.value.trim();
       card.querySelector(`.set[data-set="${k}"] [data-field="w"]`).value = inp.value.trim();
     }
+    refreshDropHints(card, slot, entry);
   }
   save();
 });
@@ -1270,15 +1420,25 @@ main.addEventListener('change', (ev) => {
     const slot = db.plans[idx].days[dow][i];
     if (k === 'name') { if (BANNED.test(el.value)) return toast('Esse exercício não é permitido'); slot.name = el.value; }
     else if (k === 'role') slot.role = el.value;
+    else if (k === 'drop') slot.drop = el.checked;
     else slot[k] = Math.max(1, parseInt(el.value, 10) || 1);
+    if (slot.drop && !canDropset(slot.name, slot.role, true)) slot.drop = false; // nunca em barra/força
+    if (!slot.drop) delete slot.drop;
     if (slot.repMin > slot.repMax) [slot.repMin, slot.repMax] = [slot.repMax, slot.repMin];
     for (const key of Object.keys(db.drafts)) if (db.drafts[key].dow === dow) delete db.drafts[key];
     save();
+    if (k === 'name' || k === 'role') { render(); restoreOpenEditor(dow, i); toast('Guardado'); return; }
     el.closest('details').querySelector('summary').innerHTML =
-      `<span class="role ${ROLES[slot.role].cls}">${ROLES[slot.role].label[0]}</span><span class="nm">${esc(slot.name)}</span><span class="tag">${slot.sets}×${slot.repMin}–${slot.repMax}</span>`;
+      `<span class="role ${ROLES[slot.role].cls}">${ROLES[slot.role].label[0]}</span><span class="nm">${esc(slot.name)}</span>${slot.drop ? '<span class="tag tag-drop">↘</span>' : ''}<span class="tag">${slot.sets}×${slot.repMin}–${slot.repMax}</span>`;
     toast('Guardado');
   }
 });
+
+// Depois de redesenhar o separador Plano, volta a abrir o exercício que estava a ser editado
+function restoreOpenEditor(dow, i) {
+  const sel = document.querySelector(`details.ex-edit [data-edit="name"][data-dow="${dow}"][data-i="${i}"]`);
+  if (sel) { const d = sel.closest('details'); d.open = true; d.scrollIntoView({ block: 'center' }); }
+}
 
 // ---------------------------------------------------------------------
 // Backup
