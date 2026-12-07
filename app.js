@@ -117,6 +117,13 @@ const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '
 const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
 const pick = (arr) => arr[Math.floor(Math.random() * arr.length)];
 const LIB = Object.fromEntries(LIBRARY.map((e) => [e.name, e]));
+// Exercícios que SAÍRAM da biblioteca (máquinas pouco comuns). Ficam aqui só
+// para os planos antigos saberem por que exercício os trocar.
+const RETIRED = {
+  'Reverse Hyperextension': { groups: ['lowerback'], muscles: ['lowerback'] },
+  'Chest Supported T-Bar Row': { groups: ['row_heavy', 'row'], muscles: ['upperback'] },
+  'Standing Leg Curl': { groups: ['ham', 'legcurl'], muscles: ['hamstrings'] },
+};
 const imgUrl = (ex, frame = 0) => (ex && ex.img ? `${IMG_BASE}${ex.img}/${frame}.jpg` : '');
 
 // ---------------------------------------------------------------------
@@ -222,6 +229,7 @@ function freshDb() {
     sessions: [],  // treinos terminados
     drafts: {},    // treinos em curso
     bodyweight: [], // peso corporal: [{ date, kg }]
+    excluded: [],   // exercícios que não há no ginásio ("Não tenho isto no ginásio")
   };
 }
 
@@ -355,7 +363,9 @@ function generateDay(dow, used, exclude, soft) {
   for (let attempt = 0; attempt < 60; attempt++) {
     const taken = new Set(used);
     const slots = TEMPLATES[dow].map((t) => {
-      const pool = LIBRARY.filter((e) => !BANNED.test(e.name) && t.groups.some((g) => e.groups.includes(g)));
+      const all = LIBRARY.filter((e) => !BANNED.test(e.name) && t.groups.some((g) => e.groups.includes(g)));
+      const mine = all.filter(usable); // sem os excluídos pelo utilizador
+      const pool = mine.length ? mine : all;
       const tries = [
         (e) => !taken.has(e.name) && !exclude.has(e.name) && !soft.has(e.name),
         (e) => !taken.has(e.name) && !exclude.has(e.name),
@@ -374,7 +384,7 @@ function generateDay(dow, used, exclude, soft) {
       TEMPLATES[dow].some((t, i) => {
         const j = TEMPLATES[dow].length - 1 - i, tj = TEMPLATES[dow][j];
         if (tj.role === 'forca') return false;
-        const pool = LIBRARY.filter((e) => !BANNED.test(e.name) && !taken.has(e.name) && tj.groups.some((g) => e.groups.includes(g)) && canDropset(e.name, tj.role));
+        const pool = LIBRARY.filter((e) => usable(e) && !taken.has(e.name) && tj.groups.some((g) => e.groups.includes(g)) && canDropset(e.name, tj.role));
         if (!pool.length) return false;
         const fresh = pool.filter((e) => !exclude.has(e.name));
         const ex = pick(fresh.length ? fresh : pool);
@@ -493,6 +503,84 @@ function dropWeight(name, prevW) {
   return w > 0 ? w : null;
 }
 
+// ---------------------------------------------------------------------
+// EXCLUÍDOS ("Não tenho isto no ginásio")
+// O exercício sai para sempre: nunca mais entra em planos novos e, nos
+// planos atual e futuros, é trocado logo por outro para o mesmo músculo.
+// A vaga mantém o tipo, as séries e a zona de reps (só muda o exercício).
+// O histórico e os pesos ficam guardados (por nome), para se voltar a incluir.
+// ---------------------------------------------------------------------
+const isExcluded = (name) => (db.excluded || []).includes(name);
+const usable = (e) => !BANNED.test(e.name) && !isExcluded(e.name);
+const usableName = (name) => !!LIB[name] && usable(LIB[name]);
+
+// Procura um substituto para a vaga i do dia: 1.º mesmo grupo e mesmo músculo
+// principal, depois mesmo grupo, depois só mesmo músculo. Tem de cumprir as
+// regras do dia e não pode já estar no plano. Prefere exercícios que não
+// estavam no plano anterior e, se a vaga tinha dropset, um onde caiba dropset.
+function findReplacement(plan, dow, i, prevPlan) {
+  const slot = plan.days[dow][i];
+  const old = LIB[slot.name] || RETIRED[slot.name] || {};
+  const tmpl = (TEMPLATES[dow] || [])[i];
+  const groups = old.groups || (tmpl ? tmpl.groups : []);
+  const muscle = (old.muscles || [])[0];
+  const used = new Set(planNames(plan));
+  const prev = new Set(planNames(prevPlan));
+  const fits = (e) => usable(e) && !used.has(e.name)
+    && !dayProblems(dow, plan.days[dow].map((s, j) => (j === i ? { ...s, name: e.name } : s))).length;
+  const sameGroup = (e) => e.groups.some((g) => groups.includes(g));
+  const tiers = [(e) => sameGroup(e) && e.muscles[0] === muscle, sameGroup, (e) => !!muscle && e.muscles[0] === muscle];
+  for (const tier of tiers) {
+    const cands = LIBRARY.filter((e) => tier(e) && fits(e));
+    if (!cands.length) continue;
+    const score = (e) => (prev.has(e.name) ? 0 : 2) + (slot.drop && canDropset(e.name, slot.role) ? 1 : 0) + Math.random();
+    return cands.map((e) => [score(e), e]).sort((a, b) => b[0] - a[0])[0][1];
+  }
+  return null;
+}
+// Troca o exercício da vaga. Devolve o novo exercício (ou null se não houver).
+function replaceSlot(idx, dow, i) {
+  const plan = db.plans[idx], slot = plan.days[dow][i];
+  const ex = findReplacement(plan, dow, i, db.plans[idx - 1]);
+  if (!ex) return null;
+  slot.name = ex.name; // o treino em curso troca sozinho (getDraft compara o nome)
+  if (slot.drop && !canDropset(slot.name, slot.role)) {
+    delete slot.drop;
+    if (!plan.days[dow].some((s) => s.drop)) addDropsets(plan, db.plans[idx - 1], [dow]);
+  }
+  return ex;
+}
+// Troca, num plano, todos os exercícios excluídos ou que já não existem.
+function swapUnavailable(idx) {
+  const swaps = [], fails = [];
+  for (const dow of [1, 2, 3, 4, 5]) {
+    (db.plans[idx].days[dow] || []).forEach((s, i) => {
+      if (usableName(s.name)) return;
+      const old = s.name, ex = replaceSlot(idx, dow, i);
+      (ex ? swaps : fails).push({ dow, old, name: ex && ex.name });
+    });
+  }
+  return { swaps, fails };
+}
+// Exclui um exercício e troca-o nos planos atual e futuros.
+// Se não houver substituto que cumpra as regras, não exclui nada.
+function excludeExercise(name) {
+  const backup = JSON.stringify({ plans: db.plans, excluded: db.excluded });
+  db.excluded = [...new Set([...(db.excluded || []), name])];
+  const swaps = [];
+  for (const k of Object.keys(db.plans).map(Number).filter((k) => k >= planIndex()).sort((a, b) => a - b)) {
+    const r = swapUnavailable(k);
+    if (r.fails.some((f) => f.old === name)) { Object.assign(db, JSON.parse(backup)); return { ok: false }; }
+    if (k === planIndex()) swaps.push(...r.swaps.filter((x) => x.old === name));
+  }
+  save();
+  return { ok: true, swaps };
+}
+function includeExercise(name) {
+  db.excluded = (db.excluded || []).filter((n) => n !== name);
+  save();
+}
+
 // Devolve o plano de um índice, gerando-o (e os anteriores) se faltar
 function getPlan(idx) {
   if (!db.plans[idx]) {
@@ -502,6 +590,7 @@ function getPlan(idx) {
     save();
   }
   if (idx >= planIndex() && (db.plans[idx].rules !== RULES_VERSION || !planIsValid(db.plans[idx]))) refreshPlanRules(idx);
+  if (idx >= planIndex() && planNames(db.plans[idx]).some((n) => !usableName(n))) { swapUnavailable(idx); save(); }
   if (!db.plans[idx].warmup) { addRoutines(db.plans[idx], db.plans[idx - 1]); save(); } // planos antigos
   if (!db.plans[idx].dropsets) { addDropsets(db.plans[idx], db.plans[idx - 1]); save(); } // planos de antes dos dropsets
   return db.plans[idx];
@@ -928,6 +1017,7 @@ function exerciseCard(slot, entry) {
     <div class="ex-tools">
       <button class="btn" data-action="toggle-notes">📝 Notas${note ? ' •' : ''}</button>
       ${hasPlates ? `<button class="btn" data-action="plates" data-name="${esc(slot.name)}">Discos</button>` : ''}
+      <button class="btn btn-ghost" data-action="exclude-ex" data-name="${esc(slot.name)}">🚫 Não tenho isto no ginásio</button>
     </div>
     <textarea class="notes" data-note="${esc(slot.name)}" placeholder="Ex.: banco na posição 4, pega média…" ${note ? '' : 'hidden'}>${esc(note)}</textarea>
   </article>`;
@@ -1150,9 +1240,26 @@ function sessionDetails(s, open = false) {
 // =====================================================================
 function libraryOptions(selected) {
   const groups = {};
-  for (const e of LIBRARY) (groups[MUSCLE_PT[e.muscles[0]] || 'Outros'] ||= []).push(e);
+  for (const e of LIBRARY.filter((x) => usable(x) || x.name === selected)) (groups[MUSCLE_PT[e.muscles[0]] || 'Outros'] ||= []).push(e);
   return Object.keys(groups).sort((a, b) => a.localeCompare(b)).map((g) =>
     `<optgroup label="${g}">${groups[g].map((e) => `<option ${e.name === selected ? 'selected' : ''}>${esc(e.name)}</option>`).join('')}</optgroup>`).join('');
+}
+
+// Lista dos exercícios excluídos ("Não tenho isto no ginásio"), com opção de voltar a incluir
+function excludedCard() {
+  const list = (db.excluded || []).filter((n) => LIB[n]).sort((a, b) => a.localeCompare(b));
+  const items = list.map((n) => {
+    const e = LIB[n];
+    return `<div class="lib-item"><img src="${imgUrl(e)}" alt="" loading="lazy"><div><b>${esc(n)}</b><br><span class="muted small">${e.muscles.map((m) => MUSCLE_PT[m] || m).join(', ')} · ${e.equip}</span></div>
+      <button class="btn btn-sm" data-action="include-ex" data-name="${esc(n)}">Voltar a incluir</button></div>`;
+  }).join('');
+  return `<div class="card" id="excluidos">
+    <h2>Exercícios excluídos (${list.length})</h2>
+    <p class="small muted" style="margin-top:0">${list.length
+      ? 'Não entram em nenhum plano. Se voltares a incluir um, pode aparecer no próximo plano (ou se gerares outro); os pesos antigos ficam guardados.'
+      : 'Nenhum. Num exercício, carrega em «🚫 Não tenho isto no ginásio» para o excluir e trocar logo por outro.'}</p>
+    ${items}
+  </div>`;
 }
 
 function renderPlano() {
@@ -1181,6 +1288,7 @@ function renderPlano() {
           <button class="btn btn-sm" data-action="move-ex" data-dir="-1" data-dow="${d}" data-i="${i}">↑</button>
           <button class="btn btn-sm" data-action="move-ex" data-dir="1" data-dow="${d}" data-i="${i}">↓</button>
           <span class="spacer"></span>
+          <button class="btn btn-sm" data-action="exclude-ex" data-name="${esc(slot.name)}">🚫 Não tenho</button>
           <button class="btn btn-sm btn-danger" data-action="delete-ex" data-dow="${d}" data-i="${i}">Apagar</button>
         </div>
       </details>`).join('');
@@ -1191,7 +1299,7 @@ function renderPlano() {
     </div>`;
   }).join('');
 
-  const lib = LIBRARY.map((e) => `<div class="lib-item"><img src="${imgUrl(e)}" alt="" loading="lazy"><div><b>${esc(e.name)}</b><br><span class="muted small">${e.muscles.map((m) => MUSCLE_PT[m] || m).join(', ')} · ${e.equip} · ${e.type}</span></div></div>`).join('');
+  const lib = LIBRARY.filter(usable).map((e) => `<div class="lib-item"><img src="${imgUrl(e)}" alt="" loading="lazy"><div><b>${esc(e.name)}</b><br><span class="muted small">${e.muscles.map((m) => MUSCLE_PT[m] || m).join(', ')} · ${e.equip} · ${e.type}</span></div></div>`).join('');
 
   view.innerHTML = `
     <div class="card">
@@ -1216,9 +1324,10 @@ function renderPlano() {
       <label class="checkline"><input type="checkbox" data-setting="sound" ${s.sound ? 'checked' : ''}> Som no fim do descanso</label>
     </div>
     <div class="card">
-      <details class="lib"><summary><h2 style="margin:0">Biblioteca (${LIBRARY.length} exercícios)</h2></summary>
+      <details class="lib"><summary><h2 style="margin:0">Biblioteca (${LIBRARY.filter(usable).length} exercícios)</h2></summary>
         <p class="small muted">Imagens: free-exercise-db (domínio público).</p>${lib}</details>
     </div>
+    ${excludedCard()}
     <div class="card">
       <h2>Backup</h2>
       <p class="small muted">Os dados ficam só neste telemóvel. Exporta um backup de vez em quando (por exemplo para o iCloud Drive).</p>
@@ -1436,6 +1545,16 @@ main.addEventListener('click', (ev) => {
   }
   if (a === 'toggle-notes') { const t = el.closest('.card').querySelector('.notes'); t.hidden = !t.hidden; if (!t.hidden) t.focus(); }
   if (a === 'plates') openPlates(el.dataset.name);
+  if (a === 'exclude-ex') {
+    const n = el.dataset.name;
+    if (!confirm(`Não tens «${n}» no ginásio?\n\nVai ser excluído para sempre e trocado já por outro exercício para o mesmo músculo, com as mesmas séries e reps. Podes voltar a incluí-lo no separador Plano.`)) return;
+    const r = excludeExercise(n);
+    if (!r.ok) return toast('⚠️ Não há outro exercício para esta vaga que cumpra as regras');
+    render();
+    toast(r.swaps.length ? `Trocado por ${r.swaps.map((x) => x.name).join(', ')}` : `${n} excluído`);
+    return;
+  }
+  if (a === 'include-ex') { includeExercise(el.dataset.name); render(); toast(`${el.dataset.name} voltou à biblioteca`); return; }
 
   if (a === 'finish') {
     const session = finishWorkout(getDraft(iso, ui.dow));
@@ -1461,7 +1580,7 @@ main.addEventListener('click', (ev) => {
   }
   if (a === 'add-ex') {
     const used = new Set(planNames(db.plans[idx]));
-    const ok = (e) => !BANNED.test(e.name) && !dayProblems(dow, [...db.plans[idx].days[dow], { name: e.name, role: 'volume' }]).length;
+    const ok = (e) => usable(e) && !dayProblems(dow, [...db.plans[idx].days[dow], { name: e.name, role: 'volume' }]).length;
     const ex = LIBRARY.find((e) => !used.has(e.name) && ok(e)) || LIBRARY.find(ok);
     if (!ex) return toast('Não há exercícios que cumpram as regras');
     db.plans[idx].days[dow].push({ id: uid(), name: ex.name, role: 'volume', sets: 3, repMin: 12, repMax: 15 });

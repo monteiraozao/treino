@@ -138,7 +138,8 @@ label.field input, label.field select, label.field textarea { margin-top: 5px; }
 .set.done input { background: var(--sakura-soft); }
 @keyframes pop { 0% { transform: scale(1); } 40% { transform: scale(1.18); } 100% { transform: scale(1); } }
 
-.ex-tools { display: flex; gap: 8px; margin-top: 8px; }
+.ex-tools { display: flex; gap: 8px; margin-top: 8px; flex-wrap: wrap; }
+.btn-ghost { background: transparent; color: var(--muted); border: 1px solid var(--line); }
 .ex-tools .btn { font-size: 13px; padding: 7px 12px; }
 .notes { margin-top: 8px; min-height: 70px; resize: vertical; font-size: 15px; }
 
@@ -208,6 +209,7 @@ details.ex-edit[open] summary { margin-bottom: 12px; }
 .lib-item { display: flex; gap: 10px; align-items: center; padding: 8px 0; border-top: 1px solid var(--line); font-size: 14px; }
 .lib-item img { width: 44px; height: 44px; border-radius: 10px; object-fit: cover; background: var(--card-2); }
 .lib-item div { flex: 1; min-width: 0; }
+.lib-item .btn { flex: none; }
 
 /* ---------- Modal (calculadora de discos) ---------- */
 .modal { position: fixed; inset: 0; z-index: 30; background: rgba(29,29,31,.35); display: flex; align-items: flex-end; justify-content: center; animation: fade .2s; }

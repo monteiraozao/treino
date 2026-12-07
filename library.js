@@ -1,6 +1,9 @@
 // Biblioteca de exercícios (gerada a partir da free-exercise-db, domínio público).
 // groups = em que "vagas" do plano o exercício pode entrar.
 // NUNCA incluir hip thrust / glute bridge nem walking lunges (o gerador também os bloqueia).
+// Sem máquinas especiais pouco comuns: reverse hyperextension, GHD (glute ham raise),
+// belt squat, sled/trenó, pendulum squat, T-bar com apoio de peito, leg curl de pé…
+// (se um plano antigo ainda tiver um destes, é trocado sozinho — ver RETIRED no app.js).
 // Cadência (tempo), opcional por exercício — ver tempoFor() no app.js:
 //   tempo: "estica" (pausa 1 s na posição esticada), "gemeos" (pausa 1–2 s em
 //          baixo), "corpo" (pull-ups/dips: desce 2–3 s, sobe sem balanço),
@@ -57,7 +60,6 @@ const LIBRARY = [
   {"name": "Barbell Row", "groups": ["row_heavy", "row"], "equip": "Barra", "type": "Composto", "muscles": ["upperback"], "sec": ["biceps", "lats", "shoulders"], "img": "Bent_Over_Barbell_Row"},
   {"name": "Reverse-Grip Barbell Row", "groups": ["row_heavy", "row"], "equip": "Barra", "type": "Composto", "muscles": ["upperback"], "sec": ["biceps", "lats", "shoulders"], "img": "Reverse_Grip_Bent-Over_Rows"},
   {"name": "T-Bar Row", "groups": ["row_heavy", "row"], "equip": "Barra", "type": "Composto", "muscles": ["upperback"], "sec": ["biceps", "lats"], "img": "T-Bar_Row_with_Handle"},
-  {"name": "Chest Supported T-Bar Row", "groups": ["row_heavy", "row"], "equip": "Máquina", "type": "Composto", "muscles": ["upperback"], "sec": ["biceps", "lats"], "img": "Lying_T-Bar_Row"},
   {"name": "Smith Bent-Over Row", "groups": ["row_heavy", "row"], "equip": "Smith", "type": "Composto", "muscles": ["upperback"], "sec": ["biceps", "lats", "shoulders"], "img": "Smith_Machine_Bent_Over_Row"},
   {"name": "Lever Seated Row", "groups": ["row"], "equip": "Máquina", "type": "Composto", "muscles": ["lats"], "sec": ["biceps", "upperback"], "img": "Leverage_Iso_Row", "words": "puxar"},
   {"name": "Cable Seated Row", "groups": ["row"], "equip": "Polia", "type": "Composto", "muscles": ["upperback"], "sec": ["biceps", "lats", "shoulders"], "img": "Seated_Cable_Rows", "words": "puxar"},
@@ -119,10 +121,8 @@ const LIBRARY = [
   {"name": "Dumbbell Stiff-Legged Deadlift", "groups": ["hinge", "ham"], "equip": "Halteres", "type": "Composto", "muscles": ["hamstrings"], "sec": ["glutes", "lowerback"], "img": "Stiff-Legged_Dumbbell_Deadlift", "tempo": "estica"},
   {"name": "Lever Lying Leg Curl", "groups": ["ham", "legcurl"], "equip": "Máquina", "type": "Isolamento", "muscles": ["hamstrings"], "sec": [], "img": "Lying_Leg_Curls", "tempo": "estica"},
   {"name": "Lever Seated Leg Curl", "groups": ["ham", "legcurl"], "equip": "Máquina", "type": "Isolamento", "muscles": ["hamstrings"], "sec": [], "img": "Seated_Leg_Curl", "tempo": "estica", "words": "puxar"},
-  {"name": "Standing Leg Curl", "groups": ["ham", "legcurl"], "equip": "Máquina", "type": "Isolamento", "muscles": ["hamstrings"], "sec": [], "img": "Standing_Leg_Curl", "tempo": "estica"},
   {"name": "Plate Hyperextension", "groups": ["lowerback"], "equip": "Peso corporal", "type": "Composto", "muscles": ["lowerback"], "sec": ["hamstrings", "glutes"], "img": "Hyperextensions_With_No_Hyperextension_Bench"},
   {"name": "45° Hyperextension", "groups": ["lowerback"], "equip": "Peso corporal", "type": "Composto", "muscles": ["lowerback"], "sec": ["glutes", "hamstrings"], "img": "Hyperextensions_Back_Extensions"},
-  {"name": "Reverse Hyperextension", "groups": ["lowerback"], "equip": "Máquina", "type": "Composto", "muscles": ["lowerback"], "sec": ["glutes", "hamstrings"], "img": "Reverse_Hyperextension"},
   {"name": "Cable Pull Through", "groups": ["ham"], "equip": "Polia", "type": "Composto", "muscles": ["hamstrings"], "sec": ["glutes", "lowerback"], "img": "Pull_Through", "tempo": "estica"},
   {"name": "Lever Standing Calf Raise", "groups": ["calves"], "equip": "Máquina", "type": "Isolamento", "muscles": ["calves"], "sec": [], "img": "Standing_Calf_Raises", "tempo": "gemeos"},
   {"name": "Lever Seated Calf Raise", "groups": ["calves"], "equip": "Máquina", "type": "Isolamento", "muscles": ["calves"], "sec": [], "img": "Seated_Calf_Raise", "tempo": "gemeos"},
