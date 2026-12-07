@@ -54,11 +54,11 @@ const TEMPLATES = {
     T('volume', ['biceps', 'biceps2'], 2, [12, 15]),
     T('volume', ['triceps'], 2, [12, 15]),
   ],
-  2: [ // Lower — 18 séries
-    T('forca', ['squat_heavy'], 4, [5, 8]),
+  2: [ // Lower (dobradiça da anca) — 17 séries. Principal: variante de peso morto. Sem agachamentos.
     T('forca', ['hinge'], 4, [5, 8]),
-    T('hiper', ['quad_hyp'], 3, [8, 12]),
-    T('hiper', ['ham'], 3, [8, 12]),
+    T('hiper', ['legcurl'], 3, [8, 12]),
+    T('volume', ['abductors'], 3, [12, 15]),
+    T('volume', ['lowerback'], 3, [12, 15]),
     T('volume', ['abs'], 2, [12, 15]),
     T('volume', ['obliques'], 2, [12, 15]),
   ],
@@ -78,10 +78,11 @@ const TEMPLATES = {
     T('volume', ['biceps'], 3, [12, 15]),
     T('volume', ['biceps2'], 2, [12, 15]),
   ],
-  5: [ // Legs — 16 séries
-    T('forca', ['squat_heavy'], 3, [5, 8]),
-    T('hiper', ['ham', 'hinge'], 3, [8, 12]),
-    T('hiper', ['quad_hyp'], 3, [8, 12]),
+  5: [ // Legs (agachamento) — 18 séries. Principal: variante de agachamento. Sem peso morto.
+    T('forca', ['squat_heavy'], 4, [5, 8]),
+    T('hiper', ['quad_iso'], 3, [8, 12]),
+    T('volume', ['legcurl'], 2, [12, 15]),
+    T('volume', ['adductors'], 2, [12, 15]),
     T('volume', ['calves'], 3, [12, 15]),
     T('volume', ['abs'], 2, [12, 15]),
     T('volume', ['obliques'], 2, [12, 15]),
@@ -277,47 +278,126 @@ const weekInPlan = (iso = todayIso()) => (weekIndex(iso) % WEEKS_PER_PLAN) + 1;
 const planStart = (idx) => addDays(db.settings.startDate, idx * WEEKS_PER_PLAN * 7);
 const planNames = (plan) => (plan ? Object.values(plan.days).flat().map((s) => s.name) : []);
 
+// ---------------------------------------------------------------------
+// REGRAS DOS COMPOSTOS PESADOS (validam cada plano antes de o mostrar)
+//   Pernas: no máximo 1 composto pesado por dia.
+//     Terça (Lower) = dobradiça da anca: o 1.º exercício é uma variante de
+//       peso morto; nenhum agachamento.
+//     Sexta (Legs) = agachamento: o 1.º exercício é uma variante de
+//       agachamento; nenhum peso morto.
+//     Nunca 2 variantes do mesmo padrão, nem agachamento + peso morto.
+//   Tronco: no máximo 2 compostos pesados por dia, e nunca o mesmo
+//     movimento pesado 2 vezes (ex. 2 supinos pesados).
+// Se o plano gerado falhar, é gerado de novo.
+// ---------------------------------------------------------------------
+const RULES_VERSION = 2; // sobe quando as regras mudam: o plano atual é refeito
+const LEG_PATTERNS = ['squat', 'hinge'];
+const PATTERN_PT = { squat: 'agachamento', hinge: 'peso morto', hpress: 'supino', vpress: 'press de ombros', row: 'remada', vpull: 'puxada' };
+const DAY_PATTERN = { 2: 'hinge', 5: 'squat' }; // padrão principal obrigatório nos dias de pernas
+// Padrão de movimento de um exercício composto (null = não é um dos padrões pesados)
+function movePattern(ex) {
+  if (!ex || ex.type !== 'Composto') return null;
+  const g = ex.groups;
+  if (g.includes('squat_heavy') || g.includes('quad_hyp')) return 'squat';
+  if (g.includes('hinge')) return 'hinge';
+  if (g.includes('press_heavy') || g.includes('chest_hyp')) return 'hpress';
+  if (g.includes('shoulder_press')) return 'vpress';
+  if (g.includes('row_heavy') || g.includes('row')) return 'row';
+  if (g.includes('vpull_heavy') || g.includes('vpull')) return 'vpull';
+  return null;
+}
+// É um composto pesado? Pernas: qualquer agachamento/peso morto com carga
+// (barra, Smith, máquina, halteres). Tronco: barra/Smith ou vaga de força.
+function heavyPattern(slot) {
+  const ex = LIB[slot.name], p = movePattern(ex);
+  if (!p) return null;
+  if (LEG_PATTERNS.includes(p)) return ['Peso corporal', 'Polia'].includes(ex.equip) ? null : p;
+  return slot.role === 'forca' || ['Barra', 'Smith'].includes(ex.equip) ? p : null;
+}
+// Devolve a lista de regras que o dia não cumpre (vazia = dia válido)
+function dayProblems(dow, slots) {
+  const errs = [];
+  const heavy = slots.map((s) => ({ s, p: heavyPattern(s) })).filter((x) => x.p);
+  const legs = heavy.filter((x) => LEG_PATTERNS.includes(x.p));
+  const trunk = heavy.filter((x) => !LEG_PATTERNS.includes(x.p));
+  if (legs.length > 1) errs.push(`mais de 1 composto pesado de pernas (${legs.map((x) => x.s.name).join(', ')})`);
+  if (trunk.length > 2) errs.push(`mais de 2 compostos pesados de tronco (${trunk.map((x) => x.s.name).join(', ')})`);
+  const seen = new Set();
+  for (const { p } of heavy) { if (seen.has(p)) errs.push(`2 exercícios pesados de ${PATTERN_PT[p]}`); seen.add(p); }
+  const want = DAY_PATTERN[dow];
+  if (want) {
+    const other = want === 'hinge' ? 'squat' : 'hinge';
+    if (!slots.length || heavyPattern(slots[0]) !== want) errs.push(`o exercício principal tem de ser uma variante de ${PATTERN_PT[want]}`);
+    // no dia de dobradiça não entra nenhum agachamento (e vice-versa), nem leve
+    if (slots.some((s) => movePattern(LIB[s.name]) === other)) errs.push(`não pode ter ${PATTERN_PT[other]} neste dia`);
+  }
+  if (slots.some((s) => BANNED.test(s.name))) errs.push('exercício proibido');
+  if (new Set(slots.map((s) => s.name)).size !== slots.length) errs.push('exercício repetido');
+  return errs;
+}
+function planProblems(plan) {
+  const out = {};
+  for (const dow of [1, 2, 3, 4, 5]) { const e = dayProblems(dow, plan.days[dow] || []); if (e.length) out[dow] = e; }
+  return out;
+}
+const planIsValid = (plan) => !Object.keys(planProblems(plan)).length;
+
 // GERADOR: escolhe exercícios para cada vaga dos moldes, sem repetir
 // nenhum exercício do plano anterior nem repetir dentro do mesmo plano.
-function generatePlan(idx, avoid = []) {
-  const exclude = new Set(planNames(db.plans[idx - 1]));
-  const soft = new Set(avoid); // ao "Gerar outro plano", tenta fugir também ao atual
-  const used = new Set();
-  const days = {};
-  for (const dow of [1, 2, 3, 4, 5]) {
-    days[dow] = TEMPLATES[dow].map((t) => {
+// Cada dia é sorteado de novo até cumprir as regras (dayProblems).
+function generateDay(dow, used, exclude, soft) {
+  for (let attempt = 0; attempt < 60; attempt++) {
+    const taken = new Set(used);
+    const slots = TEMPLATES[dow].map((t) => {
       const pool = LIBRARY.filter((e) => !BANNED.test(e.name) && t.groups.some((g) => e.groups.includes(g)));
       const tries = [
-        (e) => !used.has(e.name) && !exclude.has(e.name) && !soft.has(e.name),
-        (e) => !used.has(e.name) && !exclude.has(e.name),
-        (e) => !used.has(e.name),
+        (e) => !taken.has(e.name) && !exclude.has(e.name) && !soft.has(e.name),
+        (e) => !taken.has(e.name) && !exclude.has(e.name),
+        (e) => !taken.has(e.name),
         () => true,
       ];
       let cands = [];
       for (const f of tries) { cands = pool.filter(f); if (cands.length) break; }
       const ex = pick(cands);
-      used.add(ex.name);
+      taken.add(ex.name);
       return { id: uid(), name: ex.name, role: t.role, sets: t.sets, repMin: t.reps[0], repMax: t.reps[1] };
     });
+    // Precisa de pelo menos um exercício onde caiba um dropset:
+    // se não houver, troca o último de hipertrofia/volume por um que dê.
+    if (!slots.some((s) => canDropset(s.name, s.role, true))) {
+      TEMPLATES[dow].some((t, i) => {
+        const j = TEMPLATES[dow].length - 1 - i, tj = TEMPLATES[dow][j];
+        if (tj.role === 'forca') return false;
+        const pool = LIBRARY.filter((e) => !BANNED.test(e.name) && !taken.has(e.name) && tj.groups.some((g) => e.groups.includes(g)) && canDropset(e.name, tj.role));
+        if (!pool.length) return false;
+        const fresh = pool.filter((e) => !exclude.has(e.name));
+        const ex = pick(fresh.length ? fresh : pool);
+        taken.add(ex.name); slots[j].name = ex.name;
+        return true;
+      });
+    }
+    if (!dayProblems(dow, slots).length) { slots.forEach((s) => used.add(s.name)); return slots; }
   }
-  // Cada treino precisa de pelo menos um exercício onde caiba um dropset:
-  // se não houver, troca o último exercício de hipertrofia/volume por um que dê.
-  for (const dow of [1, 2, 3, 4, 5]) {
-    if (days[dow].some((s) => canDropset(s.name, s.role, true))) continue;
-    TEMPLATES[dow].some((t, i) => {
-      const j = TEMPLATES[dow].length - 1 - i, tj = TEMPLATES[dow][j];
-      if (tj.role === 'forca') return false;
-      const pool = LIBRARY.filter((e) => !BANNED.test(e.name) && !used.has(e.name) && tj.groups.some((g) => e.groups.includes(g)) && canDropset(e.name, tj.role));
-      if (!pool.length) return false;
-      const ex = pick(pool.filter((e) => !exclude.has(e.name)).length ? pool.filter((e) => !exclude.has(e.name)) : pool);
-      used.add(ex.name); days[dow][j].name = ex.name;
-      return true;
-    });
+  throw new Error(`Não foi possível gerar ${DIAS[dow]} com as regras`);
+}
+// keep = dias a manter tal como estão (com aquecimento/alongamentos/dropsets de base)
+function generatePlan(idx, avoid = [], keep = {}, base = null) {
+  const exclude = new Set(planNames(db.plans[idx - 1]));
+  const soft = new Set(avoid); // ao "Gerar outro plano", tenta fugir também ao atual
+  for (let attempt = 0; attempt < 20; attempt++) {
+    const used = new Set(Object.values(keep).flat().map((s) => s.name));
+    const days = {};
+    for (const dow of [1, 2, 3, 4, 5]) days[dow] = keep[dow] || generateDay(dow, used, exclude, soft);
+    const plan = { n: idx + 1, start: planStart(idx), days, createdAt: todayIso(), rules: RULES_VERSION };
+    if (!planIsValid(plan)) continue; // validação final antes de mostrar
+    const redo = [1, 2, 3, 4, 5].filter((d) => !keep[d]);
+    plan.warmup = { ...((base && base.warmup) || {}) };
+    plan.stretch = { ...((base && base.stretch) || {}) };
+    addRoutines(plan, db.plans[idx - 1], redo);
+    addDropsets(plan, db.plans[idx - 1], redo);
+    return plan;
   }
-  const plan = { n: idx + 1, start: planStart(idx), days, createdAt: todayIso() };
-  addRoutines(plan, db.plans[idx - 1]);
-  addDropsets(plan, db.plans[idx - 1]);
-  return plan;
+  throw new Error('Não foi possível gerar um plano válido');
 }
 
 // Aquecimento e alongamentos do plano: 4 de cada por dia, a preferir os
@@ -325,9 +405,9 @@ function generatePlan(idx, avoid = []) {
 const DAY_TYPE = { 1: 'upper', 2: 'lower', 3: 'upper', 4: 'pull', 5: 'lower' };
 const shuffle = (arr) => arr.map((v) => [Math.random(), v]).sort((a, b) => a[0] - b[0]).map((x) => x[1]);
 const freshFirst = (arr, prev) => shuffle(arr).sort((a, b) => prev.has(a.name) - prev.has(b.name));
-function addRoutines(plan, prev) {
-  plan.warmup = {}; plan.stretch = {};
-  for (const dow of [1, 2, 3, 4, 5]) {
+function addRoutines(plan, prev, dows = [1, 2, 3, 4, 5]) {
+  plan.warmup ||= {}; plan.stretch ||= {};
+  for (const dow of dows) {
     const prevW = new Set((prev && prev.warmup && prev.warmup[dow]) || []);
     plan.warmup[dow] = freshFirst(MOBILITY.filter((m) => m.type.includes(DAY_TYPE[dow])), prevW).slice(0, 4).map((m) => m.name);
 
@@ -356,6 +436,7 @@ const DROP_PCT = 0.25;
 function canDropset(name, role, allowCore = false) {
   const ex = LIB[name];
   if (!ex || role === 'forca' || !DROP_EQUIP.includes(ex.equip)) return false;
+  if (ex.muscles.includes('lowerback')) return false; // lombar: nunca até à falha
   if (ex.muscles.some((m) => m === 'abs' || m === 'obliques')) {
     // abdominais só como último recurso, e só crunch em máquina/polia (nunca anti-rotação)
     return allowCore && ex.type === 'Isolamento' && ex.equip !== 'Halteres' && !ex.tempo;
@@ -368,8 +449,8 @@ function dropScore(slot) {
   const ex = LIB[slot.name];
   return (slot.role === 'volume' ? 2 : 0) + (ex.type === 'Isolamento' ? 2 : 0) + Math.random() * 1.5;
 }
-function addDropsets(plan, prev) {
-  for (const dow of [1, 2, 3, 4, 5]) {
+function addDropsets(plan, prev, dows = [1, 2, 3, 4, 5]) {
+  for (const dow of dows) {
     const slots = plan.days[dow];
     slots.forEach((s) => { delete s.drop; });
     // Músculos que já tiveram dropset neste dia no plano anterior ficam para o fim (rodar)
@@ -414,10 +495,30 @@ function getPlan(idx) {
     for (let i = first; i <= idx; i++) if (!db.plans[i]) db.plans[i] = generatePlan(i);
     save();
   }
+  if (idx >= planIndex() && db.plans[idx].rules !== RULES_VERSION) refreshPlanRules(idx);
   if (!db.plans[idx].warmup) { addRoutines(db.plans[idx], db.plans[idx - 1]); save(); } // planos antigos
   if (!db.plans[idx].dropsets) { addDropsets(db.plans[idx], db.plans[idx - 1]); save(); } // planos de antes dos dropsets
   return db.plans[idx];
 }
+// Regras novas: refaz o plano atual (ou futuro). Os dias de pernas são sempre
+// gerados de novo; os outros só se não cumprirem as regras (assim o treino de
+// hoje, se já estiver válido, não muda). Histórico e pesos ficam intactos,
+// porque estão guardados por nome do exercício.
+function refreshPlanRules(idx) {
+  const old = db.plans[idx];
+  const bad = planProblems(old);
+  const keep = {};
+  for (const dow of [1, 2, 3, 4, 5]) if (!DAY_PATTERN[dow] && !bad[dow] && old.days[dow]) keep[dow] = old.days[dow];
+  const plan = generatePlan(idx, [], keep, old); // mantém aquecimento/alongamentos/dropsets dos dias que não mudam
+  const redone = [1, 2, 3, 4, 5].filter((d) => !keep[d]);
+  if (!old.dropsets) addDropsets(plan, db.plans[idx - 1], Object.keys(keep).map(Number));
+  Object.assign(plan, { n: old.n, start: old.start, createdAt: old.createdAt, refreshedAt: todayIso() });
+  db.plans[idx] = plan;
+  for (const k of Object.keys(db.drafts)) if (redone.includes(db.drafts[k].dow) && !draftStarted(db.drafts[k])) delete db.drafts[k];
+  save();
+}
+const draftStarted = (d) => (d.entries || []).some((e) => e.sets.some((s) => s.done));
+
 const isRestDay = (dow) => !TEMPLATES[dow];
 const daySlots = (dow, iso = todayIso()) => (isRestDay(dow) ? [] : getPlan(planIndex(iso)).days[dow] || []);
 
@@ -1427,7 +1528,12 @@ main.addEventListener('change', (ev) => {
     if (slot.repMin > slot.repMax) [slot.repMin, slot.repMax] = [slot.repMax, slot.repMin];
     for (const key of Object.keys(db.drafts)) if (db.drafts[key].dow === dow) delete db.drafts[key];
     save();
-    if (k === 'name' || k === 'role') { render(); restoreOpenEditor(dow, i); toast('Guardado'); return; }
+    if (k === 'name' || k === 'role') {
+      render(); restoreOpenEditor(dow, i);
+      const errs = dayProblems(dow, db.plans[idx].days[dow]);
+      toast(errs.length ? `⚠️ Guardado, mas ${errs[0]}` : 'Guardado');
+      return;
+    }
     el.closest('details').querySelector('summary').innerHTML =
       `<span class="role ${ROLES[slot.role].cls}">${ROLES[slot.role].label[0]}</span><span class="nm">${esc(slot.name)}</span>${slot.drop ? '<span class="tag tag-drop">↘</span>' : ''}<span class="tag">${slot.sets}×${slot.repMin}–${slot.repMax}</span>`;
     toast('Guardado');
