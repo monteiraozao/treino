@@ -118,6 +118,89 @@ const LIB = Object.fromEntries(LIBRARY.map((e) => [e.name, e]));
 const imgUrl = (ex, frame = 0) => (ex && ex.img ? `${IMG_BASE}${ex.img}/${frame}.jpg` : '');
 
 // ---------------------------------------------------------------------
+// CADÊNCIA (TEMPO) de cada exercício.
+//   Notação 4 números, ex. 3-1-X-1:
+//     1.º descida (o músculo estica) · 2.º pausa na posição esticada ·
+//     3.º subida (o músculo encurta) · 4.º pausa na posição contraída.
+//     X = explosivo (o mais rápido possível, com boa técnica).
+//   Regra base pelo tipo do exercício (role) e ajustes na biblioteca
+//   (campo "tempo" e "words" em library.js).
+// ---------------------------------------------------------------------
+// Palavras das fases: [descida, subida, posição esticada, posição contraída]
+const TEMPO_WORDS = {
+  base: ['Desce', 'sobe', 'em baixo', 'em cima'],
+  puxar: ['Volta', 'puxa', 'com os braços esticados', 'contraído'],
+  empurrar: ['Volta', 'empurra', 'em cima', 'em baixo'],
+  fechar: ['Abre', 'fecha', 'aberto', 'fechado'],
+  abrir: ['Fecha', 'abre', 'fechado', 'aberto'],
+  contrair: ['Volta', 'contrai', 'esticado', 'contraído'],
+  estender: ['Volta', 'estica o braço', 'dobrado', 'esticado'],
+};
+// down/up/top em segundos (texto); up: 'X' = explosivo. code = notação curta.
+const TEMPO_RULES = {
+  forca: { code: '2-0-X-0', down: '2–3', up: 'X', label: 'Força',
+    tip: 'Explosivo = sobe o mais depressa que conseguires com boa técnica. Com peso pesado a barra pode mover-se devagar: o que conta é a intenção.' },
+  hiper: { code: '3-0-1-0', down: '3', up: 'sem balanço', label: 'Hipertrofia',
+    tip: 'A descida lenta é onde o músculo trabalha mais. Sobe controlado ou rápido, mas sem balanço: o músculo faz o trabalho, não o impulso.' },
+  estica: { code: '3-1-1-0', down: '3', pause: '1', up: 'controlado', label: 'Músculo esticado',
+    tip: 'Neste exercício o músculo fica bem esticado em baixo. Pára 1 s nessa posição sem relaxar nem ressaltar: é aí que se ganha mais.' },
+  volume: { code: '2-0-1-1', down: '2', up: 'controlado', top: '1', label: 'Volume / isolamento',
+    tip: 'Exercício de isolamento: no fim do movimento aperta o músculo 1 s antes de voltar. Peso que te deixe sentir o músculo, sem balanço.' },
+  gemeos: { code: '2-2-1-1', down: '2', pause: '1–2', up: 'controlado', top: '1', label: 'Gémeos',
+    tip: 'Em baixo, fica 1–2 s no alongamento máximo (calcanhar bem em baixo) sem ressaltar. Sem a pausa o tendão faz o trabalho como uma mola.' },
+  corpo: { code: '2-0-1-0', down: '2–3', up: 'sem balanço', label: 'Peso corporal',
+    tip: 'Desce controlado até aos braços esticados (ou ombros abaixo dos cotovelos nos dips). Sobe sem balançar o corpo nem dar impulso com as pernas.' },
+  // Regras especiais (por nome do exercício)
+  'Deadlift': { code: '2-0-X-0', down: '2–3', up: 'X', label: 'Força',
+    tip: 'Pousa a barra no chão em cada repetição e recomeça parado, sem ressaltar. Puxa explosivo com as costas direitas.' },
+  'Pallof Press': { code: '2-0-1-2', label: 'Anti-rotação',
+    text: 'Empurra os braços para a frente · aguenta 2 s sem rodar · volta em 2 s',
+    tip: 'O objetivo é não deixar o tronco rodar. Mantém a barriga firme durante toda a série.' },
+  'Ab Rollout (joelhos)': { code: '3-0-1-0', label: 'Abdominal',
+    text: 'Rola para a frente em 3 s · volta controlado, sem arquear as costas',
+    tip: 'Vai só até onde consegues manter as costas direitas. Volta a puxar com a barriga, não com os braços.' },
+  'Hanging Leg Raise': { code: '2-0-1-1', down: '2', up: 'controlado', top: '1', label: 'Abdominal',
+    tip: 'Sobe as pernas enrolando a bacia, sem balançar o corpo. Desce em 2 s sem deixar cair.' },
+};
+
+function tempoFor(name, role) {
+  const ex = LIB[name] || {};
+  let key = ex.tempo;
+  if (!key) key = role === 'volume' || ex.type === 'Isolamento' ? 'volume' : role === 'forca' ? 'forca' : 'hiper';
+  const r = TEMPO_RULES[key] || TEMPO_RULES.hiper;
+  const [dn, upW, bottom, topW] = TEMPO_WORDS[ex.words] || TEMPO_WORDS.base;
+  // Passos com ícones (para o detalhe) e frase curta (para o cartão)
+  const steps = r.text ? [] : [
+    { ic: '↓', t: `${dn} em ${r.down} s` },
+    r.pause ? { ic: '⏸', t: `pausa ${r.pause} s ${bottom}` } : null,
+    { ic: '↑', t: r.up === 'X' ? `${upW} explosivo` : `${upW} ${r.up}` },
+    r.top ? { ic: '✊', t: `aperta ${r.top} s ${topW}` } : null,
+  ].filter(Boolean);
+  const text = r.text || steps.map((s) => s.t).join(' · ');
+  return { ...r, key, steps, text };
+}
+
+function tempoBlock(name, role) {
+  const t = tempoFor(name, role);
+  const [d, p, u, c] = t.code.split('-');
+  const fmt = (v, txt) => (v === 'X' ? 'explosivo' : v === '0' ? 'sem pausa' : `${txt && /^[\d–]+$/.test(txt) ? txt : v} s`);
+  return `<details class="tempo">
+    <summary><span class="tempo-code">${t.code}</span><span class="tempo-txt">${esc(t.text)}</span></summary>
+    <div class="tempo-more">
+      ${t.steps.length ? `<ol class="tempo-steps">${t.steps.map((s) => `<li><span class="ic">${s.ic}</span>${esc(s.t[0].toUpperCase() + s.t.slice(1))}</li>`).join('')}</ol>` : `<p>${esc(t.text)}</p>`}
+      <p>${esc(t.tip)}</p>
+      <div class="tempo-legend">
+        <div><b>${d}</b><span>descida<br>${fmt(d, t.down)}</span></div>
+        <div><b>${p}</b><span>pausa esticado<br>${fmt(p, t.pause)}</span></div>
+        <div><b>${u}</b><span>subida<br>${fmt(u)}</span></div>
+        <div><b>${c}</b><span>pausa contraído<br>${fmt(c, t.top)}</span></div>
+      </div>
+      <p class="muted small">Notação de tempo: 4 números em segundos, pela ordem <b>descida – pausa em baixo (músculo esticado) – subida – pausa em cima (músculo contraído)</b>. <b>X</b> = explosivo, o mais rápido possível com boa técnica. Regra deste exercício: ${esc(t.label)}.</p>
+    </div>
+  </details>`;
+}
+
+// ---------------------------------------------------------------------
 // 1. Guardar, carregar e MIGRAR dados
 // ---------------------------------------------------------------------
 function freshDb() {
@@ -646,6 +729,7 @@ function exerciseCard(slot, entry) {
         <p class="ex-meta">${slot.sets} × ${slot.repMin}–${slot.repMax} reps · descanso ${fmtSec(rest)}${last ? '' : ' · primeira vez'}${slot.role === 'volume' ? '<br>Última série perto da falha' : ''}</p>
       </div>
     </div>
+    ${tempoBlock(slot.name, slot.role)}
     ${st.hint ? `<div class="hint hint-${st.hint.type}">${esc(st.hint.text)}</div>` : ''}
     ${rows}
     <div class="ex-tools">
