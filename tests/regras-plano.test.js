@@ -28,12 +28,30 @@ function checkPlans(n) {
     : e.groups.some((g) => g === 'vpull_heavy' || g === 'vpull') ? 'puxada' : null);
   const trunkHeavy = (s) => { const e = L[s.name]; return e.type === 'Composto' && trunkPattern(e) && (s.role === 'forca' || ['Barra', 'Smith'].includes(e.equip)); };
 
+  const pressCompOf = (s) => L[s.name].type === 'Composto' && trunkPattern(L[s.name]);
   const fails = [];
   const mains = { 2: {}, 5: {} };
-  let sample = null;
+  let sample = null, sampleVol = null;
+  const volStats = {};
   for (let k = 0; k < n; k++) {
     const plan = generatePlan(1 + (k % 3)); // vários índices: varia o "plano anterior"
     if (!sample) sample = Object.fromEntries([1, 2, 3, 4, 5].map((d) => [d, plan.days[d].map((s) => `${s.name} ${s.sets}×`)]));
+    // Volume semanal: 10–20 séries por grupo; secundários dos compostos = meia série
+    const GROUPS = { Peito: ['chest'], Costas: ['lats', 'upperback', 'traps'], Ombros: ['shoulders', 'rear'], Bíceps: ['biceps'], Tríceps: ['triceps'],
+      Quadríceps: ['quads'], Posteriores: ['hamstrings'], Glúteos: ['glutes', 'abductors'], Gémeos: ['calves'], Core: ['abs', 'obliques', 'lowerback'] };
+    const vol = Object.fromEntries(Object.keys(GROUPS).map((g) => [g, 0]));
+    for (const d of [1, 2, 3, 4, 5]) for (const s of plan.days[d]) {
+      const e = L[s.name];
+      for (const [g, ms] of Object.entries(GROUPS)) {
+        if (e.muscles.some((m) => ms.includes(m))) vol[g] += s.sets;
+        else if (e.type === 'Composto' && e.sec.some((m) => ms.includes(m))) vol[g] += s.sets / 2;
+      }
+    }
+    for (const [g, n] of Object.entries(vol)) {
+      volStats[g] ||= { min: 99, max: 0 }; volStats[g].min = Math.min(volStats[g].min, n); volStats[g].max = Math.max(volStats[g].max, n);
+      if (n < 10 || n > 20) fails.push(`plano ${k + 1}: ${g} com ${n} séries por semana`);
+    }
+    if (!sampleVol) sampleVol = vol;
     // Mesmo exercício em 2 dias da mesma semana
     const all = [1, 2, 3, 4, 5].flatMap((d) => plan.days[d].map((s) => s.name));
     const dup = all.filter((x, i) => all.indexOf(x) !== i);
@@ -51,6 +69,18 @@ function checkPlans(n) {
       if (sq.length && hi.length) bad('agachamento e peso morto no mesmo dia');
       if (dow === 2) { if (!HINGE.has(names[0])) bad('principal de terça não é peso morto'); if (sq.length) bad('agachamento/leg press na terça'); mains[2][names[0]] = (mains[2][names[0]] || 0) + 1; }
       if (dow === 5) { if (!SQUAT.has(names[0])) bad('principal de sexta não é agachamento'); if (hi.length) bad('peso morto na sexta'); mains[5][names[0]] = (mains[5][names[0]] || 0) + 1; }
+      // Ordem: compostos pesados → compostos → isolamentos grandes → pequenos → lombar → core
+      const rank = (s) => { const e = L[s.name], m = e.muscles[0];
+        if (m === 'abs' || m === 'obliques') return 5;
+        if (legHeavy(s) || trunkHeavy(s)) return 0;
+        if (m === 'lowerback') return 4;
+        if (e.type === 'Composto' && (SQUAT.has(s.name) || HINGE.has(s.name) || trunkPattern(e))) return 1;
+        return ['chest', 'lats', 'upperback', 'quads', 'hamstrings', 'glutes'].includes(m) ? 2 : 3; };
+      const ranks = day.map(rank);
+      if (ranks.some((r, j) => j > 0 && r < ranks[j - 1])) bad('ordem errada');
+      const firstSmall = day.findIndex((s) => ['triceps', 'biceps'].includes(L[s.name].muscles[0]));
+      const lastPress = Math.max(...day.map((s, j) => (pressCompOf(s) ? j : -1)));
+      if (firstSmall >= 0 && lastPress > firstSmall) bad('tríceps/bíceps antes de um composto');
       // Séries por treino
       const total = day.reduce((t, s) => t + s.sets, 0);
       if (total < 15 || total > 18) bad(`${total} séries (fora de 15–18)`);
@@ -87,7 +117,7 @@ function checkPlans(n) {
     }
   }
   const libExcluded = LIBRARY.filter((e) => EXCLUDED.test(e.name)).map((e) => e.name);
-  return { fails, mains, libExcluded, sample };
+  return { fails, mains, libExcluded, sample, sampleVol, volStats };
 }
 
 (async () => {
@@ -105,6 +135,8 @@ function checkPlans(n) {
     console.log(`Exercícios excluídos ainda na biblioteca: ${r.libExcluded.length ? r.libExcluded.join(', ') : 'nenhum'}`);
     console.log('Principal de terça (peso morto):', JSON.stringify(r.mains[2]));
     console.log('Principal de sexta (agachamento):', JSON.stringify(r.mains[5]));
+    console.log('\nSéries por semana (mín.–máx. nos 200 planos):');
+    console.log('  ' + Object.entries(r.volStats).map(([g, x]) => `${g} ${x.min}–${x.max}`).join(' · '));
     console.log('\nExemplo de plano gerado:');
     for (const d of [1, 2, 3, 4, 5]) console.log(`  ${['', 'Seg Upper', 'Ter Lower', 'Qua Push', 'Qui Pull', 'Sex Legs'][d]}: ${r.sample[d].join(' | ')}`);
     if (r.fails.length || r.libExcluded.length || errors.length) ok = false;
@@ -136,13 +168,40 @@ function checkPlans(n) {
       return { version: stored.version, rules: p.rules, problems: planProblems(p), tue: p.days[2].map((s) => s.name), fri: p.days[5].map((s) => s.name),
         sessions: stored.sessions.length, weights: stored.exercises };
     });
-    const migOk = m.version >= 3 && m.rules === 4 && !Object.keys(m.problems).length && m.sessions === 1
+    const migOk = m.version >= 3 && m.rules >= 5 && !Object.keys(m.problems).length && m.sessions === 1
       && m.weights['Smith Machine Squat'].next === 62.5 && m.weights['Romanian Deadlift'].next === 80;
     console.log(`\nDados antigos (v2) → abertos: formato v${m.version}, regras v${m.rules}, problemas: ${Object.keys(m.problems).length}`);
     console.log('  Terça nova:', m.tue.join(' | '));
     console.log('  Sexta nova:', m.fri.join(' | '));
     console.log(`  Histórico: ${m.sessions} treino(s); pesos: ${JSON.stringify(m.weights)}`);
     if (!migOk) ok = false;
+
+    // --- 3. «Trocar exercício» e «Dói-me» ---
+    const t = await p2.evaluate(() => {
+      const idx = planIndex(), plan = db.plans[idx];
+      // Trocar: isolamento de peito do Push
+      const i = plan.days[3].findIndex((s) => LIB[s.name].groups.includes('chest_iso'));
+      const before = { ...plan.days[3][i] };
+      const ex = replaceSlot(idx, 3, i);
+      const after = plan.days[3].find((s) => s.id === before.id);
+      const swap = { from: before.name, to: after.name, sameMuscle: LIB[after.name].muscles[0] === LIB[before.name].muscles[0],
+        sameReps: after.sets === before.sets && after.repMin === before.repMin && after.repMax === before.repMax, valid: planIsValid(plan) && !!ex };
+      // Dói-me: peso morto principal de terça com barra
+      plan.days[2][0].name = 'Deadlift';
+      const r = excludeExercise('Deadlift', 'dor');
+      const main = plan.days[2][0].name;
+      const counts = {};
+      for (let k = 0; k < 50; k++) { const p = generatePlan(idx + 1); const m = p.days[2][0].name; counts[m] = (counts[m] || 0) + 1; }
+      const barbellHinge = Object.keys(counts).filter((n) => LIB[n].equip === 'Barra');
+      return { swap, pain: { ok: r.ok, main, equip: LIB[main].equip, hinge: LIB[main].groups.includes('hinge'), load: jointLoad(LIB[main]), before: jointLoad(LIB.Deadlift), valid: planIsValid(plan),
+        listed: (db.excludedWhy || {}).Deadlift, barbellHinge, counts } };
+    });
+    const swapOk = t.swap.sameMuscle && t.swap.sameReps && t.swap.valid && t.swap.from !== t.swap.to;
+    console.log(`\nTrocar exercício: ${t.swap.from} → ${t.swap.to} (mesmo músculo e reps: ${t.swap.sameMuscle && t.swap.sameReps ? 'sim' : 'NÃO'}, plano válido: ${t.swap.valid ? 'sim' : 'NÃO'})`);
+    const painOk = t.pain.ok && t.pain.hinge && t.pain.equip !== 'Barra' && t.pain.load < t.pain.before && t.pain.valid && t.pain.listed === 'dor' && !t.pain.barbellHinge.length;
+    console.log(`Dói-me: Deadlift → ${t.pain.main} (${t.pain.equip}, carga ${t.pain.before} → ${t.pain.load}, plano válido: ${t.pain.valid ? 'sim' : 'NÃO'})`);
+    console.log(`  50 planos novos, principal de terça: ${JSON.stringify(t.pain.counts)} → pesos mortos com barra: ${t.pain.barbellHinge.length}`);
+    if (!swapOk || !painOk) ok = false;
     if (errors.length) console.log('Erros na página:', errors);
   } finally {
     await browser.close();

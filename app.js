@@ -47,48 +47,53 @@ const MUSCLE_PT = {
 // ---------------------------------------------------------------------
 const T = (role, groups, sets, reps) => ({ role, groups, sets, reps });
 const TEMPLATES = {
+  // Volume semanal pensado para 10–20 séries por grupo muscular (ver VOL_GROUPS).
+  // Gémeos e core também entram nos dias de tronco, porque nos dias de pernas
+  // não cabem todas as séries sem passar das 18 por treino.
   1: [ // Upper — 18 séries. 1 pressão + 1 puxada/remada como principais, depois
-       // isolamentos equilibrados: empurrar (laterais, tríceps) = puxar (posterior, bíceps)
+       // isolamentos: empurrar (tríceps) ≈ puxar (posterior, bíceps), e gémeos
     T('forca', ['press_heavy'], 4, [5, 8]),
     T('forca', ['row_heavy', 'vpull_heavy'], 4, [5, 8]),
-    T('hiper', ['rear_delt'], 3, [10, 15]),
-    T('volume', ['lateral'], 3, [12, 15]),
+    T('hiper', ['rear_delt'], 2, [10, 15]),
     T('volume', ['biceps', 'biceps2'], 2, [12, 15]),
     T('volume', ['triceps_iso'], 2, [12, 15]),
+    T('volume', ['calves'], 4, [12, 15]),
   ],
-  2: [ // Lower (dobradiça da anca) — 17 séries. Principal: variante de peso morto. Sem agachamentos.
+  2: [ // Lower (dobradiça da anca) — 18 séries. Principal: variante de peso morto. Sem agachamentos.
     T('forca', ['hinge'], 4, [5, 8]),
     T('hiper', ['legcurl'], 3, [8, 12]),
+    T('hiper', ['glute_iso'], 3, [10, 15]),
     T('volume', ['abductors'], 3, [12, 15]),
-    T('volume', ['lowerback'], 3, [12, 15]),
-    T('volume', ['abs'], 2, [12, 15]),
-    T('volume', ['obliques'], 2, [12, 15]),
+    T('volume', ['lowerback'], 2, [12, 15]),
+    T('volume', ['abs'], 3, [12, 15]),
   ],
-  3: [ // Push — 17 séries. Máx. 2 pressões compostas; isolamento de peito,
+  3: [ // Push — 18 séries. Máx. 2 pressões compostas; isolamento de peito,
        // lateral e tríceps (2 isolamentos de 2 séries, ou 1 de 3)
     T('forca', ['press_heavy'], 4, [5, 8]),
     T('hiper', ['shoulder_press'], 3, [8, 12]),
     T('hiper', ['chest_iso'], 3, [10, 15]),
-    T('volume', ['lateral'], 3, [12, 15]),
+    T('volume', ['lateral'], 2, [12, 15]),
     T('volume', ['triceps_iso'], 2, [12, 15]),
     T('volume', ['triceps_iso'], 2, [12, 15]),
+    T('volume', ['obliques'], 2, [12, 15]),
   ],
   4: [ // Pull — 18 séries. Máx. 2 puxadas/remadas compostas; deltoide posterior; máx. 2 de bíceps
     T('forca', ['vpull_heavy'], 4, [5, 8]),
     T('hiper', ['row'], 3, [8, 12]),
-    T('hiper', ['lat_iso'], 3, [10, 15]),
-    T('volume', ['rear_delt'], 3, [12, 15]),
+    T('hiper', ['lat_iso'], 2, [10, 15]),
+    T('volume', ['rear_delt'], 2, [12, 15]),
     T('volume', ['biceps'], 3, [10, 12]),
     T('volume', ['biceps2'], 2, [12, 15]),
+    T('volume', ['calves'], 2, [12, 15]),
   ],
   5: [ // Legs (agachamento) — 18 séries. Principal: variante de agachamento. Sem peso morto.
     T('forca', ['squat_heavy'], 4, [5, 8]),
     T('hiper', ['quad_iso'], 3, [8, 12]),
+    T('hiper', ['quad_iso'], 3, [10, 15]),
     T('volume', ['legcurl'], 2, [12, 15]),
     T('volume', ['adductors'], 2, [12, 15]),
-    T('volume', ['calves'], 3, [12, 15]),
-    T('volume', ['abs'], 2, [12, 15]),
-    T('volume', ['obliques'], 2, [12, 15]),
+    T('volume', ['calves'], 2, [12, 15]),
+    T('volume', ['abs', 'obliques'], 2, [12, 15]),
   ],
 };
 
@@ -230,7 +235,8 @@ function freshDb() {
     sessions: [],  // treinos terminados
     drafts: {},    // treinos em curso
     bodyweight: [], // peso corporal: [{ date, kg }]
-    excluded: [],   // exercícios que não há no ginásio ("Não tenho isto no ginásio")
+    excluded: [],   // exercícios excluídos ("Não tenho isto no ginásio" ou "Dói-me")
+    excludedWhy: {}, // porquê: { nome: 'equip' | 'dor' }
   };
 }
 
@@ -305,7 +311,7 @@ const planNames = (plan) => (plan ? Object.values(plan.days).flat().map((s) => s
 //     movimento pesado 2 vezes (ex. 2 supinos pesados).
 // Se o plano gerado falhar, é gerado de novo.
 // ---------------------------------------------------------------------
-const RULES_VERSION = 4; // sobe quando as regras mudam: o plano atual é refeito
+const RULES_VERSION = 5; // sobe quando as regras mudam: o plano atual é refeito
 const LEG_PATTERNS = ['squat', 'hinge'];
 const PATTERN_PT = { squat: 'agachamento', hinge: 'peso morto', hpress: 'supino', vpress: 'press de ombros', row: 'remada', vpull: 'puxada' };
 const DAY_PATTERN = { 2: 'hinge', 5: 'squat' }; // padrão principal obrigatório nos dias de pernas
@@ -347,6 +353,9 @@ function dayProblems(dow, slots) {
     if (slots.some((s) => movePattern(LIB[s.name]) === other)) errs.push(`não pode ter ${PATTERN_PT[other]} neste dia`);
   }
   errs.push(...balanceProblems(dow, slots));
+  const keys = slots.map(orderKey);
+  const k = keys.findIndex((x, j) => j > 0 && x < keys[j - 1]);
+  if (k > 0) errs.push(`ordem: ${slots[k].name} tem de vir antes de ${slots[k - 1].name}`);
   if (slots.some((s) => BANNED.test(s.name))) errs.push('exercício proibido');
   if (new Set(slots.map((s) => s.name)).size !== slots.length) errs.push('exercício repetido');
   return errs;
@@ -363,6 +372,22 @@ function dayProblems(dow, slots) {
 //   Todos: 15–18 séries por treino.
 // ---------------------------------------------------------------------
 const MIN_SETS = 15, MAX_SETS = 18;
+
+// ORDEM NO TREINO: compostos pesados → outros compostos dos padrões principais
+// → isolamentos de músculos grandes → músculos pequenos → lombar → core.
+// (ex. nunca tríceps antes de dips ou supino). Empates mantêm a ordem do molde.
+const BIG_MUSCLES = ['chest', 'lats', 'upperback', 'quads', 'hamstrings', 'glutes'];
+function orderKey(slot) {
+  const ex = LIB[slot.name] || RETIRED[slot.name];
+  if (!ex) return 3;
+  const m = (ex.muscles || [])[0];
+  if (m === 'abs' || m === 'obliques') return 5;
+  if (heavyPattern(slot)) return 0;
+  if (m === 'lowerback') return 4;
+  if (ex.type === 'Composto' && movePattern(ex)) return 1;
+  return BIG_MUSCLES.includes(m) ? 2 : 3;
+}
+const sortDay = (slots) => slots.map((s, j) => [orderKey(s), j, s]).sort((a, b) => a[0] - b[0] || a[1] - b[1]).map((x) => x[2]);
 const exOf = (s) => LIB[s.name] || {};
 const isPressComp = (e) => e.type === 'Composto' && (['hpress', 'vpress'].includes(movePattern(e)) || (e.muscles || [])[0] === 'triceps');
 const isPullComp = (e) => ['row', 'vpull'].includes(movePattern(e));
@@ -384,11 +409,13 @@ function balanceProblems(dow, slots) {
   if (tri.length > 2 || (tri.length === 2 && tri.some((s) => s.sets > 2)) || (tri.length === 1 && tri[0].sets > 3)) errs.push('tríceps a mais (1 isolamento até 3 séries, ou 2 de 2 séries)');
   if (count(isBiceps) > 2) errs.push('mais de 2 exercícios de bíceps');
   if (dow === 3) {
+    if (!exs[0] || !isPressComp(exs[0])) errs.push('o 1.º exercício tem de ser uma pressão composta');
     if (count(isPressComp) > 2) errs.push('mais de 2 pressões compostas');
     if (!count(isChestIso)) errs.push('falta um isolamento de peito');
     if (!count(isLateral)) errs.push('falta um exercício de ombro lateral');
   }
   if (dow === 4) {
+    if (!exs[0] || !isPullComp(exs[0])) errs.push('o 1.º exercício tem de ser uma puxada/remada composta');
     if (count(isPullComp) > 2) errs.push('mais de 2 puxadas/remadas compostas');
     if (!count(isRearDelt)) errs.push('falta um exercício de deltoide posterior');
   }
@@ -402,6 +429,39 @@ function balanceProblems(dow, slots) {
   return errs;
 }
 
+// ---------------------------------------------------------------------
+// VOLUME SEMANAL: cada grupo muscular 10–20 séries por semana.
+// Músculo principal conta a série inteira; músculos secundários dos
+// compostos contam meia série. Cada exercício conta no máximo 1 vez por
+// grupo (ex. ombros + deltoide posterior = Ombros).
+// ---------------------------------------------------------------------
+const VOL_GROUPS = {
+  Peito: ['chest'], Costas: ['lats', 'upperback', 'traps'], Ombros: ['shoulders', 'rear'],
+  Bíceps: ['biceps'], Tríceps: ['triceps'], Quadríceps: ['quads'], Posteriores: ['hamstrings'],
+  Glúteos: ['glutes', 'abductors'], Gémeos: ['calves'], Core: ['abs', 'obliques', 'lowerback'],
+};
+const VOL_MIN = 10, VOL_MAX = 20;
+const VOL_OF = Object.fromEntries(Object.entries(VOL_GROUPS).flatMap(([g, ms]) => ms.map((m) => [m, g])));
+function exerciseVolume(name) {
+  const ex = LIB[name] || RETIRED[name];
+  const credit = {};
+  if (!ex) return credit;
+  for (const m of ex.muscles || []) if (VOL_OF[m]) credit[VOL_OF[m]] = 1;
+  if (ex.type === 'Composto') for (const m of ex.sec || []) if (VOL_OF[m] && !credit[VOL_OF[m]]) credit[VOL_OF[m]] = 0.5;
+  return credit;
+}
+function weeklyVolume(plan) {
+  const v = Object.fromEntries(Object.keys(VOL_GROUPS).map((g) => [g, 0]));
+  for (const dow of [1, 2, 3, 4, 5]) for (const s of plan.days[dow] || []) {
+    for (const [g, c] of Object.entries(exerciseVolume(s.name))) v[g] += c * (s.sets || 0);
+  }
+  return v;
+}
+function volumeProblems(plan) {
+  return Object.entries(weeklyVolume(plan)).filter(([, n]) => n < VOL_MIN || n > VOL_MAX)
+    .map(([g, n]) => `${g}: ${kgStr(n)} séries por semana (tem de ficar entre ${VOL_MIN} e ${VOL_MAX})`);
+}
+
 function planProblems(plan) {
   const out = {};
   for (const dow of [1, 2, 3, 4, 5]) { const e = dayProblems(dow, plan.days[dow] || []); if (e.length) out[dow] = e; }
@@ -411,6 +471,8 @@ function planProblems(plan) {
     if (seenDay[s.name] && seenDay[s.name] !== dow) (out[dow] ||= []).push(`${s.name} já está em ${DIAS[seenDay[s.name]]}`);
     else seenDay[s.name] = dow;
   }
+  const vol = volumeProblems(plan);
+  if (vol.length) out.semana = vol;
   return out;
 }
 const planIsValid = (plan) => !Object.keys(planProblems(plan)).length;
@@ -426,7 +488,7 @@ function generateDay(dow, used, exclude, soft) {
       const mine = all.filter(usable); // sem os excluídos pelo utilizador
       const pool = mine.length ? mine : all;
       const tries = [
-        (e) => !taken.has(e.name) && !exclude.has(e.name) && !soft.has(e.name),
+        (e) => !taken.has(e.name) && !exclude.has(e.name) && !soft.has(e.name) && !painSimilar(e),
         (e) => !taken.has(e.name) && !exclude.has(e.name),
         (e) => !taken.has(e.name),
         () => true,
@@ -451,7 +513,8 @@ function generateDay(dow, used, exclude, soft) {
         return true;
       });
     }
-    if (!dayProblems(dow, slots).length) { slots.forEach((s) => used.add(s.name)); return slots; }
+    const sorted = sortDay(slots);
+    if (!dayProblems(dow, sorted).length) { sorted.forEach((s) => used.add(s.name)); return sorted; }
   }
   throw new Error(`Não foi possível gerar ${DIAS[dow]} com as regras`);
 }
@@ -459,7 +522,7 @@ function generateDay(dow, used, exclude, soft) {
 function generatePlan(idx, avoid = [], keep = {}, base = null) {
   const exclude = new Set(planNames(db.plans[idx - 1]));
   const soft = new Set(avoid); // ao "Gerar outro plano", tenta fugir também ao atual
-  for (let attempt = 0; attempt < 20; attempt++) {
+  for (let attempt = 0; attempt < 200; attempt++) {
     const used = new Set(Object.values(keep).flat().map((s) => s.name));
     const days = {};
     for (const dow of [1, 2, 3, 4, 5]) days[dow] = keep[dow] || generateDay(dow, used, exclude, soft);
@@ -577,7 +640,9 @@ const usableName = (name) => !!LIB[name] && usable(LIB[name]);
 // principal, depois mesmo grupo, depois só mesmo músculo. Tem de cumprir as
 // regras do dia e não pode já estar no plano. Prefere exercícios que não
 // estavam no plano anterior e, se a vaga tinha dropset, um onde caiba dropset.
-function findReplacement(plan, dow, i, prevPlan) {
+// opts.pain = troca por dor: menos carga na lombar/articulações e nada parecido
+// com os exercícios que doem. Valida o plano inteiro (dia, semana e volume).
+function findReplacement(plan, dow, i, prevPlan, opts = {}) {
   const slot = plan.days[dow][i];
   const old = LIB[slot.name] || RETIRED[slot.name] || {};
   const tmpl = (TEMPLATES[dow] || [])[i];
@@ -585,47 +650,85 @@ function findReplacement(plan, dow, i, prevPlan) {
   const muscle = (old.muscles || [])[0];
   const used = new Set(planNames(plan));
   const prev = new Set(planNames(prevPlan));
-  const fits = (e) => usable(e) && !used.has(e.name)
-    && !dayProblems(dow, plan.days[dow].map((s, j) => (j === i ? { ...s, name: e.name } : s))).length;
+  const volBefore = volumeProblems(plan).length;
+  const fits = (e) => {
+    if (!usable(e) || used.has(e.name)) return false;
+    const day = sortDay(plan.days[dow].map((s, j) => (j === i ? { ...s, name: e.name } : s)));
+    if (dayProblems(dow, day).length) return false;
+    const vol = volumeProblems({ ...plan, days: { ...plan.days, [dow]: day } }).length;
+    return vol === 0 || vol <= volBefore;
+  };
   const sameGroup = (e) => e.groups.some((g) => groups.includes(g));
-  const tiers = [(e) => sameGroup(e) && e.muscles[0] === muscle, sameGroup, (e) => !!muscle && e.muscles[0] === muscle];
-  for (const tier of tiers) {
-    const cands = LIBRARY.filter((e) => tier(e) && fits(e));
+  // Mantém o tipo (composto ↔ composto, isolamento ↔ isolamento): um supino nunca vira uma abertura
+  const sameType = (e) => !old.type || e.type === old.type;
+  const sameMuscle = (e) => !!muscle && e.muscles[0] === muscle;
+  const tiers = [
+    (e) => sameType(e) && sameGroup(e) && sameMuscle(e), (e) => sameType(e) && sameGroup(e), (e) => sameType(e) && sameMuscle(e),
+    (e) => sameGroup(e) && sameMuscle(e), sameGroup, sameMuscle,
+  ];
+  // Com dor: 1.º procura em todos os níveis só exercícios NÃO parecidos; só depois os parecidos
+  const passes = opts.pain ? [(e) => !painSimilar(e), () => true] : [() => true];
+  for (const pass of passes) for (const tier of tiers) {
+    const cands = LIBRARY.filter((e) => tier(e) && pass(e) && fits(e));
     if (!cands.length) continue;
-    const score = (e) => (prev.has(e.name) ? 0 : 2) + (slot.drop && canDropset(e.name, slot.role) ? 1 : 0) + Math.random();
+    const score = (e) => (opts.pain ? -3 * jointLoad(e) : 0) + (prev.has(e.name) ? 0 : 2)
+      + (slot.drop && canDropset(e.name, slot.role) ? 1 : 0) + Math.random();
     return cands.map((e) => [score(e), e]).sort((a, b) => b[0] - a[0])[0][1];
   }
   return null;
 }
+// Carga na lombar/articulações (mais baixo = mais suave): equipamento livre e
+// compostos pesam mais; máquinas e polias guiam o movimento; lombar envolvida pesa.
+const EQUIP_LOAD = { Barra: 3, Smith: 2, Halteres: 2, 'Peso corporal': 2, Máquina: 1, Polia: 0 };
+function jointLoad(e) {
+  return (EQUIP_LOAD[e.equip] ?? 2) + (e.type === 'Composto' ? 1 : 0)
+    + ((e.muscles || []).includes('lowerback') || (e.sec || []).includes('lowerback') ? 2 : 0);
+}
+// "Parecido" com um exercício que dói: mesmo equipamento e mesmo padrão de
+// movimento (ou, se não for um padrão principal, mesmo grupo e mesmo músculo).
+function similarEx(a, b) {
+  if (!a || !b || a.equip !== b.equip) return false;
+  const pa = movePattern(a), pb = movePattern(b);
+  if (pa || pb) return pa === pb;
+  return a.muscles[0] === b.muscles[0] && a.groups.some((g) => b.groups.includes(g));
+}
+const painList = () => Object.keys(db.excludedWhy || {}).filter((n) => db.excludedWhy[n] === 'dor');
+const painSimilar = (e) => painList().some((n) => n !== e.name && similarEx(e, LIB[n]));
+
 // Troca o exercício da vaga. Devolve o novo exercício (ou null se não houver).
-function replaceSlot(idx, dow, i) {
+// Depois da troca o dia é reordenado (compostos e músculos grandes primeiro).
+function replaceSlot(idx, dow, i, opts = {}) {
   const plan = db.plans[idx], slot = plan.days[dow][i];
-  const ex = findReplacement(plan, dow, i, db.plans[idx - 1]);
+  const ex = findReplacement(plan, dow, i, db.plans[idx - 1], opts);
   if (!ex) return null;
   slot.name = ex.name; // o treino em curso troca sozinho (getDraft compara o nome)
   if (slot.drop && !canDropset(slot.name, slot.role)) {
     delete slot.drop;
     if (!plan.days[dow].some((s) => s.drop)) addDropsets(plan, db.plans[idx - 1], [dow]);
   }
+  plan.days[dow] = sortDay(plan.days[dow]);
   return ex;
 }
 // Troca, num plano, todos os exercícios excluídos ou que já não existem.
 function swapUnavailable(idx) {
   const swaps = [], fails = [];
   for (const dow of [1, 2, 3, 4, 5]) {
-    (db.plans[idx].days[dow] || []).forEach((s, i) => {
-      if (usableName(s.name)) return;
-      const old = s.name, ex = replaceSlot(idx, dow, i);
+    for (const s of [...(db.plans[idx].days[dow] || [])]) {
+      if (usableName(s.name)) continue;
+      const i = db.plans[idx].days[dow].indexOf(s);
+      const old = s.name, ex = replaceSlot(idx, dow, i, { pain: (db.excludedWhy || {})[old] === 'dor' });
       (ex ? swaps : fails).push({ dow, old, name: ex && ex.name });
-    });
+    }
   }
   return { swaps, fails };
 }
 // Exclui um exercício e troca-o nos planos atual e futuros.
 // Se não houver substituto que cumpra as regras, não exclui nada.
-function excludeExercise(name) {
-  const backup = JSON.stringify({ plans: db.plans, excluded: db.excluded });
+// why: 'equip' (não há no ginásio) ou 'dor' (dói: troca por um mais suave).
+function excludeExercise(name, why = 'equip') {
+  const backup = JSON.stringify({ plans: db.plans, excluded: db.excluded, excludedWhy: db.excludedWhy || {} });
   db.excluded = [...new Set([...(db.excluded || []), name])];
+  db.excludedWhy = { ...(db.excludedWhy || {}), [name]: why };
   const swaps = [];
   for (const k of Object.keys(db.plans).map(Number).filter((k) => k >= planIndex()).sort((a, b) => a - b)) {
     const r = swapUnavailable(k);
@@ -637,6 +740,7 @@ function excludeExercise(name) {
 }
 function includeExercise(name) {
   db.excluded = (db.excluded || []).filter((n) => n !== name);
+  if (db.excludedWhy) delete db.excludedWhy[name];
   save();
 }
 
@@ -1076,6 +1180,8 @@ function exerciseCard(slot, entry) {
     <div class="ex-tools">
       <button class="btn" data-action="toggle-notes">📝 Notas${note ? ' •' : ''}</button>
       ${hasPlates ? `<button class="btn" data-action="plates" data-name="${esc(slot.name)}">Discos</button>` : ''}
+      <button class="btn" data-action="swap-ex" data-dow="${ui.dow}" data-id="${slot.id}">🔄 Trocar exercício</button>
+      <button class="btn btn-ghost" data-action="pain-ex" data-name="${esc(slot.name)}">🤕 Dói-me</button>
       <button class="btn btn-ghost" data-action="exclude-ex" data-name="${esc(slot.name)}">🚫 Não tenho isto no ginásio</button>
     </div>
     <textarea class="notes" data-note="${esc(slot.name)}" placeholder="Ex.: banco na posição 4, pega média…" ${note ? '' : 'hidden'}>${esc(note)}</textarea>
@@ -1305,18 +1411,36 @@ function libraryOptions(selected) {
 }
 
 // Lista dos exercícios excluídos ("Não tenho isto no ginásio"), com opção de voltar a incluir
+// Resumo do volume semanal por grupo muscular (alvo 10–20 séries)
+function volumeCard(plan) {
+  const v = weeklyVolume(plan);
+  const rows = Object.entries(v).map(([g, n]) => {
+    const ok = n >= VOL_MIN && n <= VOL_MAX;
+    const pct = Math.min(100, (n / 24) * 100);
+    return `<div class="vol-row"><span class="vol-name">${g}</span>
+      <span class="vol-bar"><span class="vol-target" style="left:${(VOL_MIN / 24) * 100}%;width:${((VOL_MAX - VOL_MIN) / 24) * 100}%"></span><span class="vol-fill ${ok ? '' : 'warn'}" style="width:${pct}%"></span></span>
+      <span class="vol-n ${ok ? '' : 'warn'}">${kgStr(n)}${ok ? '' : ' ⚠️'}</span></div>`;
+  }).join('');
+  return `<div class="card" id="volume">
+    <h2>Séries por músculo (semana)</h2>
+    <p class="small muted" style="margin-top:0">Alvo: ${VOL_MIN}–${VOL_MAX} séries por semana (zona sombreada). Músculos secundários dos compostos contam meia série.</p>
+    ${rows}
+  </div>`;
+}
+
 function excludedCard() {
   const list = (db.excluded || []).filter((n) => LIB[n]).sort((a, b) => a.localeCompare(b));
   const items = list.map((n) => {
     const e = LIB[n];
-    return `<div class="lib-item"><img src="${imgUrl(e)}" alt="" loading="lazy"><div><b>${esc(n)}</b><br><span class="muted small">${e.muscles.map((m) => MUSCLE_PT[m] || m).join(', ')} · ${e.equip}</span></div>
+    const why = (db.excludedWhy || {})[n] === 'dor' ? '🤕 Dói' : '🚫 Não há no ginásio';
+    return `<div class="lib-item"><img src="${imgUrl(e)}" alt="" loading="lazy"><div><b>${esc(n)}</b><br><span class="muted small">${why} · ${e.muscles.map((m) => MUSCLE_PT[m] || m).join(', ')} · ${e.equip}</span></div>
       <button class="btn btn-sm" data-action="include-ex" data-name="${esc(n)}">Voltar a incluir</button></div>`;
   }).join('');
   return `<div class="card" id="excluidos">
     <h2>Exercícios excluídos (${list.length})</h2>
     <p class="small muted" style="margin-top:0">${list.length
       ? 'Não entram em nenhum plano. Se voltares a incluir um, pode aparecer no próximo plano (ou se gerares outro); os pesos antigos ficam guardados.'
-      : 'Nenhum. Num exercício, carrega em «🚫 Não tenho isto no ginásio» para o excluir e trocar logo por outro.'}</p>
+      : 'Nenhum. Num exercício, carrega em «🤕 Dói-me» ou «🚫 Não tenho isto no ginásio» para o excluir e trocar logo por outro.'}</p>
     ${items}
   </div>`;
 }
@@ -1347,6 +1471,8 @@ function renderPlano() {
           <button class="btn btn-sm" data-action="move-ex" data-dir="-1" data-dow="${d}" data-i="${i}">↑</button>
           <button class="btn btn-sm" data-action="move-ex" data-dir="1" data-dow="${d}" data-i="${i}">↓</button>
           <span class="spacer"></span>
+          <button class="btn btn-sm" data-action="swap-ex" data-dow="${d}" data-id="${slot.id}">🔄 Trocar</button>
+          <button class="btn btn-sm" data-action="pain-ex" data-name="${esc(slot.name)}">🤕 Dói-me</button>
           <button class="btn btn-sm" data-action="exclude-ex" data-name="${esc(slot.name)}">🚫 Não tenho</button>
           <button class="btn btn-sm btn-danger" data-action="delete-ex" data-dow="${d}" data-i="${i}">Apagar</button>
         </div>
@@ -1386,6 +1512,7 @@ function renderPlano() {
       <details class="lib"><summary><h2 style="margin:0">Biblioteca (${LIBRARY.filter(usable).length} exercícios)</h2></summary>
         <p class="small muted">Imagens: free-exercise-db (domínio público).</p>${lib}</details>
     </div>
+    ${volumeCard(plan)}
     ${excludedCard()}
     <div class="card">
       <h2>Backup</h2>
@@ -1611,6 +1738,25 @@ main.addEventListener('click', (ev) => {
     if (!r.ok) return toast('⚠️ Não há outro exercício para esta vaga que cumpra as regras');
     render();
     toast(r.swaps.length ? `Trocado por ${r.swaps.map((x) => x.name).join(', ')}` : `${n} excluído`);
+    return;
+  }
+  if (a === 'pain-ex') {
+    const n = el.dataset.name;
+    if (!confirm(`«${n}» dói-te?\n\nVai ser excluído e trocado já por uma alternativa para o mesmo músculo, com menos carga na lombar e nas articulações (máquina ou polia sempre que possível), e os planos novos evitam exercícios parecidos. Podes voltar a incluí-lo no separador Plano.`)) return;
+    const r = excludeExercise(n, 'dor');
+    if (!r.ok) return toast('⚠️ Não há alternativa para esta vaga que cumpra as regras');
+    render();
+    toast(r.swaps.length ? `Trocado por ${r.swaps.map((x) => x.name).join(', ')}` : `${n} excluído`);
+    return;
+  }
+  if (a === 'swap-ex') {
+    const idx = planIndex(), dow = Number(el.dataset.dow);
+    const i = (db.plans[idx].days[dow] || []).findIndex((s) => s.id === el.dataset.id);
+    if (i < 0) return;
+    const old = db.plans[idx].days[dow][i].name;
+    const ex = replaceSlot(idx, dow, i);
+    if (!ex) return toast('⚠️ Não há outro exercício para esta vaga que cumpra as regras');
+    save(); render(); toast(`${old} → ${ex.name}`);
     return;
   }
   if (a === 'include-ex') { includeExercise(el.dataset.name); render(); toast(`${el.dataset.name} voltou à biblioteca`); return; }

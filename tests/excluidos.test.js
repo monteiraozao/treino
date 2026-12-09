@@ -34,13 +34,13 @@ const UNCOMMON = /reverse hyper|glute ham|\bghd\b|belt squat|sled|tren[oó]|pend
       const d = freshDb();
       db = d; d.plans[0] = generatePlan(0);
       const i = d.plans[0].days[2].findIndex((s) => LIB[s.name].groups.includes('lowerback'));
-      Object.assign(d.plans[0].days[2][i], { name: 'Reverse Hyperextension', sets: 3, repMin: 12, repMax: 15 });
+      Object.assign(d.plans[0].days[2][i], { name: 'Reverse Hyperextension', sets: 2, repMin: 12, repMax: 15 });
       return { json: JSON.stringify(d), i };
     });
     await page.evaluate((v) => localStorage.setItem('planoTreino.v2', v), seed.json);
     await page.reload();
     const fixed = await page.evaluate((i) => { const s = getPlan(planIndex()).days[2][i]; return { name: s.name, muscle: LIB[s.name].muscles[0], reps: [s.sets, s.repMin, s.repMax] }; }, seed.i);
-    check(fixed.name !== 'Reverse Hyperextension' && fixed.muscle === 'lowerback' && fixed.reps.join() === '3,12,15',
+    check(fixed.name !== 'Reverse Hyperextension' && fixed.muscle === 'lowerback' && fixed.reps.join() === '2,12,15',
       `Plano antigo: Reverse Hyperextension → ${fixed.name} (${fixed.muscle}, ${fixed.reps[0]}×${fixed.reps[1]}–${fixed.reps[2]})`);
 
     // --- 3: botão no separador Treino ---

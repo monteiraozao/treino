@@ -145,6 +145,7 @@ const LIBRARY = [
   {"name": "Oblique Crunch", "groups": ["obliques"], "equip": "Peso corporal", "type": "Isolamento", "muscles": ["obliques"], "sec": ["abs"], "img": "Oblique_Crunches_-_On_The_Floor", "words": "contrair"},
   {"name": "Kneeling Cable Oblique Crunch", "groups": ["obliques"], "equip": "Polia", "type": "Isolamento", "muscles": ["obliques"], "sec": ["abs"], "img": "Kneeling_Cable_Crunch_With_Alternating_Oblique_Twists", "words": "contrair"},
   {"name": "Lever Seated Hip Adduction", "groups": ["adductors"], "equip": "Máquina", "type": "Isolamento", "muscles": ["adductors"], "sec": ["glutes", "hamstrings"], "img": "Thigh_Adductor", "words": "fechar"},
+  {"name": "Cable Glute Kickback", "groups": ["glute_iso"], "equip": "Polia", "type": "Isolamento", "muscles": ["glutes"], "sec": ["hamstrings"], "img": "One-Legged_Cable_Kickback", "words": "estender"},
   {"name": "Lever Seated Hip Abduction", "groups": ["abductors"], "equip": "Máquina", "type": "Isolamento", "muscles": ["abductors"], "sec": ["glutes"], "img": "Thigh_Abductor", "words": "abrir"},
   {"name": "Cable Hip Adduction", "groups": ["adductors"], "equip": "Polia", "type": "Isolamento", "muscles": ["adductors"], "sec": [], "img": "Cable_Hip_Adduction", "words": "fechar"}
 ];
