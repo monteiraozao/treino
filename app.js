@@ -19,7 +19,8 @@ const ORDEM_DIAS = [1, 2, 3, 4, 5, 6, 0];
 const DAY_NAMES = { 1: 'Upper', 2: 'Lower', 3: 'Push', 4: 'Pull', 5: 'Legs', 6: 'Mobilidade', 0: 'Mobilidade' };
 const WEEKEND = [6, 0]; // sábado e domingo: mobilidade em casa
 const WEEKS_PER_PLAN = 4;
-const BANNED = /thrust|bridge|hip raise|walking lunge|afundos? a andar/i; // nunca elevações de glúteos nem walking lunges
+// Nunca: elevações de glúteos, walking lunges, dobradiça com carga (dor na lombar) e leg press
+const BANNED = /thrust|bridge|hip raise|walking lunge|afundos? a andar|deadlift|good morning|\bstiff|leg press/i;
 const DATA_VERSION = 3; // v3: planos refeitos com as regras dos compostos pesados
 const IMG_BASE = 'https://raw.githubusercontent.com/yuhonas/free-exercise-db/main/exercises/';
 
@@ -48,27 +49,27 @@ const MUSCLE_PT = {
 // ---------------------------------------------------------------------
 const T = (role, groups, sets, reps) => ({ role, groups, sets, reps });
 const TEMPLATES = {
-  // Volume semanal pensado para 10–20 séries por grupo muscular (ver VOL_GROUPS).
-  // Gémeos e core também entram nos dias de tronco, porque nos dias de pernas
-  // não cabem todas as séries sem passar das 18 por treino.
-  1: [ // Upper — 18 séries. 1 pressão + 1 puxada/remada como principais, depois
-       // isolamentos: empurrar (tríceps) ≈ puxar (posterior, bíceps), e gémeos
+  // Volume semanal: 10–20 séries por grupo (gémeos e core: mínimo 6, ver VOL_MIN_OF).
+  // Gémeos e core SÓ nos dias de pernas. Sem dobradiça com carga nem leg press.
+  1: [ // Upper — 16 séries. 1 pressão + 1 puxada/remada como principais, depois
+       // isolamentos: empurrar (peito, tríceps) = puxar (posterior, bíceps)
     T('forca', ['press_heavy'], 4, [5, 8]),
     T('forca', ['row_heavy', 'vpull_heavy'], 4, [5, 8]),
+    T('hiper', ['chest_iso'], 2, [10, 15]),
     T('hiper', ['rear_delt'], 2, [10, 15]),
     T('volume', ['biceps', 'biceps2'], 2, [12, 15]),
     T('volume', ['triceps_iso'], 2, [12, 15]),
-    T('volume', ['calves'], 4, [12, 15]),
   ],
-  2: [ // Lower (dobradiça da anca) — 18 séries. Principal: variante de peso morto. Sem agachamentos.
-    T('forca', ['hinge'], 4, [5, 8]),
-    T('hiper', ['legcurl'], 3, [8, 12]),
+  2: [ // Lower (posteriores sem carga na lombar) — 18 séries.
+       // Principal: leg curl pesado (deitado, sentado, de pé) ou cable pull-through.
+    T('forca', ['ham_main'], 4, [6, 10]),
+    T('hiper', ['quad_iso'], 3, [10, 15]),   // quadríceps leve em máquina
     T('hiper', ['glute_iso'], 3, [10, 15]),
-    T('volume', ['abductors'], 3, [12, 15]),
-    T('volume', ['lowerback'], 2, [12, 15]),
-    T('volume', ['core_stab'], 3, [8, 12]), // estabilidade da coluna: dead bug ou prancha
+    T('volume', ['abductors'], 4, [12, 15]),
+    T('volume', ['lowerback'], 2, [12, 15]), // 45° hyperextension só com peso do corpo, controlada
+    T('volume', ['core_stab'], 2, [8, 12]),  // estabilidade da coluna: dead bug ou prancha
   ],
-  3: [ // Push — 18 séries. Máx. 2 pressões compostas; isolamento de peito,
+  3: [ // Push — 16 séries. Máx. 2 pressões compostas; isolamento de peito,
        // lateral e tríceps (2 isolamentos de 2 séries, ou 1 de 3)
     T('forca', ['press_heavy'], 4, [5, 8]),
     T('hiper', ['shoulder_press'], 3, [8, 12]),
@@ -76,25 +77,22 @@ const TEMPLATES = {
     T('volume', ['lateral'], 2, [12, 15]),
     T('volume', ['triceps_iso'], 2, [12, 15]),
     T('volume', ['triceps_iso'], 2, [12, 15]),
-    T('volume', ['obliques'], 2, [12, 15]),
   ],
-  4: [ // Pull — 18 séries. Máx. 2 puxadas/remadas compostas; deltoide posterior; máx. 2 de bíceps
+  4: [ // Pull — 16 séries. Máx. 2 puxadas/remadas compostas; deltoide posterior; máx. 2 de bíceps
     T('forca', ['vpull_heavy'], 4, [5, 8]),
     T('hiper', ['row'], 3, [8, 12]),
     T('hiper', ['lat_iso'], 2, [10, 15]),
     T('volume', ['rear_delt'], 2, [12, 15]),
     T('volume', ['biceps'], 3, [10, 12]),
     T('volume', ['biceps2'], 2, [12, 15]),
-    T('volume', ['calves'], 2, [12, 15]),
   ],
-  5: [ // Legs (agachamento) — 18 séries. Principal: variante de agachamento. Sem peso morto.
+  5: [ // Legs (agachamento) — 18 séries. Principal: variante de agachamento (sem leg press).
     T('forca', ['squat_heavy'], 4, [5, 8]),
     T('hiper', ['quad_iso'], 3, [8, 12]),
-    T('hiper', ['quad_iso'], 3, [10, 15]),
-    T('volume', ['legcurl'], 2, [12, 15]),
+    T('volume', ['legcurl'], 3, [12, 15]),   // posteriores leves
     T('volume', ['adductors'], 2, [12, 15]),
-    T('volume', ['calves'], 2, [12, 15]),
-    T('volume', ['core_stab'], 2, [8, 12]), // estabilidade da coluna: dead bug ou prancha
+    T('volume', ['calves'], 4, [12, 15]),
+    T('volume', ['core_stab'], 2, [8, 12]),  // estabilidade da coluna: dead bug ou prancha
   ],
 };
 
@@ -242,6 +240,8 @@ function freshDb() {
     sessions: [],  // treinos terminados
     drafts: {},    // treinos em curso
     bodyweight: [], // peso corporal: [{ date, kg }]
+    minW: {},       // peso mínimo do equipamento por exercício (kg), editável
+    noDrop: [],     // exercícios com "Sem dropset aqui"
     home: {},       // mobilidade em casa (fim de semana): { 'AAAA-MM-DD': { done: [bool] } }
     flex: [],       // teste de flexibilidade mensal: [{ date, cm }]
     excluded: [],   // exercícios excluídos ("Não tenho isto no ginásio" ou "Dói-me")
@@ -320,10 +320,11 @@ const planNames = (plan) => (plan ? Object.values(plan.days).flat().map((s) => s
 //     movimento pesado 2 vezes (ex. 2 supinos pesados).
 // Se o plano gerado falhar, é gerado de novo.
 // ---------------------------------------------------------------------
-const RULES_VERSION = 6; // sobe quando as regras mudam: o plano atual é refeito
+const RULES_VERSION = 7; // sobe quando as regras mudam: o plano atual é refeito
 const LEG_PATTERNS = ['squat', 'hinge'];
 const PATTERN_PT = { squat: 'agachamento', hinge: 'peso morto', hpress: 'supino', vpress: 'press de ombros', row: 'remada', vpull: 'puxada' };
-const DAY_PATTERN = { 2: 'hinge', 5: 'squat' }; // padrão principal obrigatório nos dias de pernas
+const DAY_PATTERN = { 2: 'ham', 5: 'squat' }; // principal obrigatório: terça leg curl/pull-through, sexta agachamento
+const LEG_DAYS = [2, 5];
 // Padrão de movimento de um exercício composto (null = não é um dos padrões pesados)
 function movePattern(ex) {
   if (!ex || ex.type !== 'Composto') return null;
@@ -356,12 +357,21 @@ function dayProblems(dow, slots) {
   for (const { p } of heavy) { if (seen.has(p)) errs.push(`2 exercícios pesados de ${PATTERN_PT[p]}`); seen.add(p); }
   const want = DAY_PATTERN[dow];
   if (want && !slots.some((s) => (exOf(s).groups || []).includes('core_stab'))) errs.push('falta um exercício de estabilidade da coluna (dead bug ou prancha)');
-  if (want) {
-    const other = want === 'hinge' ? 'squat' : 'hinge';
-    if (!slots.length || heavyPattern(slots[0]) !== want) errs.push(`o exercício principal tem de ser uma variante de ${PATTERN_PT[want]}`);
-    // no dia de dobradiça não entra nenhum agachamento (e vice-versa), nem leve
-    if (slots.some((s) => movePattern(LIB[s.name]) === other)) errs.push(`não pode ter ${PATTERN_PT[other]} neste dia`);
+  if (want === 'ham') {
+    if (!slots.length || !(exOf(slots[0]).groups || []).includes('ham_main')) errs.push('o exercício principal tem de ser um leg curl pesado ou cable pull-through');
+    if (slots.some((s) => movePattern(LIB[s.name]) === 'squat')) errs.push('não pode ter agachamento neste dia');
   }
+  if (want === 'squat') {
+    if (!slots.length || heavyPattern(slots[0]) !== 'squat') errs.push('o exercício principal tem de ser uma variante de agachamento');
+    if (slots.some((s) => movePattern(LIB[s.name]) === 'hinge')) errs.push('não pode ter peso morto neste dia');
+  }
+  // Gémeos e core só nos dias de pernas
+  if (!LEG_DAYS.includes(dow) && slots.some((s) => ['calves', 'abs', 'obliques'].includes((exOf(s).muscles || [])[0])))
+    errs.push('gémeos e core só nos dias de pernas');
+  // Nunca 2 variações do mesmo movimento no mesmo dia
+  const fams = slots.map((s) => movementFamily(s.name));
+  const dupFam = fams.find((f, j) => f && fams.indexOf(f) !== j);
+  if (dupFam) errs.push(`2 variações do mesmo movimento (${slots.filter((s) => movementFamily(s.name) === dupFam).map((s) => s.name).join(' + ')})`);
   errs.push(...balanceProblems(dow, slots));
   const keys = slots.map(orderKey);
   const k = keys.findIndex((x, j) => j > 0 && x < keys[j - 1]);
@@ -382,6 +392,20 @@ function dayProblems(dow, slots) {
 //   Todos: 15–18 séries por treino.
 // ---------------------------------------------------------------------
 const MIN_SETS = 15, MAX_SETS = 18;
+
+// "Família" do movimento: 2 exercícios da mesma família no mesmo dia são
+// 2 variações do mesmo movimento (ex. Leg Extension + Single-Leg Leg Extension).
+const FAMILIES = [
+  [/leg extension/i, 'extensão de pernas'], [/lying leg curl/i, 'leg curl deitado'], [/seated leg curl/i, 'leg curl sentado'],
+  [/standing leg curl/i, 'leg curl de pé'], [/straight-arm/i, 'pullover na polia'], [/pulldown/i, 'puxada'], [/pull-?up|chin-?up/i, 'elevações'],
+  [/pushdown/i, 'pushdown'], [/overhead.*triceps|triceps.*overhead/i, 'extensão de tríceps acima da cabeça'], [/hammer/i, 'curl martelo'],
+  [/preacher/i, 'curl no banco Scott'], [/upright row/i, 'remada alta'], [/lateral raise/i, 'elevação lateral'],
+  [/rear delt|reverse.*fly|face pull/i, 'deltoide posterior'], [/fly|crossover|pec deck/i, 'abertura de peito'], [/calf/i, 'gémeos'],
+  [/crunch/i, 'crunch'], [/side bend/i, 'inclinação lateral'], [/squat/i, 'agachamento'], [/bench press|chest press/i, 'supino'],
+  [/shoulder press|military|overhead press|arnold/i, 'press de ombros'], [/row/i, 'remada'], [/hyperextension/i, 'hiperextensão'],
+  [/abduction/i, 'abdução'], [/adduction/i, 'adução'],
+];
+const movementFamily = (name) => { const f = FAMILIES.find(([re]) => re.test(name)); return f ? f[1] : null; };
 const HOLD_SECS = [30, 45]; // exercícios isométricos (prancha): segundos em vez de reps
 const repUnit = (name) => ((LIB[name] || {}).hold ? 's' : 'reps');
 
@@ -453,6 +477,10 @@ const VOL_GROUPS = {
   Glúteos: ['glutes', 'abductors'], Gémeos: ['calves'], Core: ['abs', 'obliques', 'lowerback'],
 };
 const VOL_MIN = 10, VOL_MAX = 20;
+// Gémeos e core só nos dias de pernas: sem passar das 18 séries por treino,
+// o mínimo que cabe é 6 por semana (escolha do utilizador a confirmar).
+const VOL_MIN_OF = { Gémeos: 6, Core: 6 };
+const volMin = (g) => VOL_MIN_OF[g] ?? VOL_MIN;
 const VOL_OF = Object.fromEntries(Object.entries(VOL_GROUPS).flatMap(([g, ms]) => ms.map((m) => [m, g])));
 function exerciseVolume(name) {
   const ex = LIB[name] || RETIRED[name];
@@ -470,8 +498,8 @@ function weeklyVolume(plan) {
   return v;
 }
 function volumeProblems(plan) {
-  return Object.entries(weeklyVolume(plan)).filter(([, n]) => n < VOL_MIN || n > VOL_MAX)
-    .map(([g, n]) => `${g}: ${kgStr(n)} séries por semana (tem de ficar entre ${VOL_MIN} e ${VOL_MAX})`);
+  return Object.entries(weeklyVolume(plan)).filter(([g, n]) => n < volMin(g) || n > VOL_MAX)
+    .map(([g, n]) => `${g}: ${kgStr(n)} séries por semana (tem de ficar entre ${volMin(g)} e ${VOL_MAX})`);
 }
 
 function planProblems(plan) {
@@ -595,7 +623,9 @@ const DROP_EQUIP = ['Máquina', 'Polia', 'Halteres'];
 const DROP_PCT = 0.25;
 function canDropset(name, role, allowCore = false) {
   const ex = LIB[name];
-  if (!ex || role === 'forca' || !DROP_EQUIP.includes(ex.equip)) return false;
+  if (!ex || role === 'forca' || !DROP_EQUIP.includes(ex.equip)) return false; // nunca barra/Smith nem força
+  if ((db.noDrop || []).includes(name)) return false; // "Sem dropset aqui"
+  if (!dropPossible(name)) return false;              // -25% ficava abaixo do peso mínimo
   if (ex.muscles.includes('lowerback')) return false; // lombar: nunca até à falha
   if (ex.muscles.some((m) => m === 'abs' || m === 'obliques')) {
     // abdominais só como último recurso, e só crunch em máquina/polia (nunca anti-rotação)
@@ -631,6 +661,51 @@ function addDropsets(plan, prev, dows = [1, 2, 3, 4, 5]) {
   }
   plan.dropsets = true;
 }
+// Peso mínimo do equipamento (o mais leve que a máquina/polia/halteres permite).
+// Por defeito 2,5 kg em máquinas e polias e 1 kg nos halteres; editável no exercício.
+function minWeight(name) {
+  const v = (db.minW || {})[name];
+  if (v !== undefined && v !== null) return v;
+  return (LIB[name] || {}).equip === 'Halteres' ? 1 : 2.5;
+}
+// Peso de trabalho conhecido (sugerido ou o último usado); null se nunca foi feito
+function knownWeight(name) {
+  const st = db.exercises[name] || {};
+  if (num(st.next)) return num(st.next);
+  const last = lastPerformance(name);
+  return last ? Math.max(...last.sets.map((x) => x.w || 0)) || null : null;
+}
+// Dá para fazer dropset? Só se o peso −25% não ficar abaixo do mínimo.
+// Sem peso conhecido (primeira vez) assume-se que sim.
+function dropPossible(name, w = knownWeight(name)) {
+  if (!w) return true;
+  return dropWeight(name, w) !== null;
+}
+// "Sem dropset aqui": desliga para sempre e passa o dropset para outro
+// exercício do mesmo treino onde seja possível (nos planos atual e futuros).
+function moveDrop(plan, dow, prev) {
+  const slots = plan.days[dow];
+  if (slots.some((s) => s.drop)) return;
+  const cands = slots.filter((s) => canDropset(s.name, s.role)).sort((a, b) => dropScore(b) - dropScore(a));
+  const alt = cands.length ? cands : slots.filter((s) => canDropset(s.name, s.role, true));
+  if (alt.length) alt[0].drop = true;
+}
+function disableDrop(name) {
+  db.noDrop = [...new Set([...(db.noDrop || []), name])];
+  const moved = [];
+  for (const k of Object.keys(db.plans).map(Number).filter((k) => k >= planIndex())) {
+    for (const dow of [1, 2, 3, 4, 5]) {
+      const slot = (db.plans[k].days[dow] || []).find((s) => s.name === name && s.drop);
+      if (!slot) continue;
+      delete slot.drop;
+      moveDrop(db.plans[k], dow, db.plans[k - 1]);
+      const to = db.plans[k].days[dow].find((s) => s.drop);
+      if (k === planIndex()) moved.push(to ? to.name : null);
+    }
+  }
+  save();
+  return moved;
+}
 // Incremento do equipamento para arredondar os pesos dos drops
 function dropStep(name, w) {
   const eq = (LIB[name] || {}).equip;
@@ -644,7 +719,7 @@ function dropWeight(name, prevW) {
   let w = Math.round((prevW * (1 - DROP_PCT)) / step) * step;
   if (w >= prevW) w = prevW - step;
   w = Math.round(w * 100) / 100;
-  return w > 0 ? w : null;
+  return w > 0 && w >= minWeight(name) - 1e-9 ? w : null; // nunca abaixo do mínimo do equipamento
 }
 
 // ---------------------------------------------------------------------
@@ -1289,10 +1364,13 @@ function exerciseCard(slot, entry) {
       <button class="btn" data-action="toggle-notes">📝 Notas${note ? ' •' : ''}</button>
       ${hasPlates ? `<button class="btn" data-action="plates" data-name="${esc(slot.name)}">Discos</button>` : ''}
       <button class="btn" data-action="swap-ex" data-dow="${ui.dow}" data-id="${slot.id}">🔄 Trocar exercício</button>
+      ${slot.drop ? `<button class="btn btn-ghost" data-action="no-drop" data-name="${esc(slot.name)}">↘✕ Sem dropset aqui</button>` : ''}
       <button class="btn btn-ghost" data-action="pain-ex" data-name="${esc(slot.name)}">🤕 Dói-me</button>
       <button class="btn btn-ghost" data-action="exclude-ex" data-name="${esc(slot.name)}">🚫 Não tenho isto no ginásio</button>
     </div>
     <textarea class="notes" data-note="${esc(slot.name)}" placeholder="Ex.: banco na posição 4, pega média…" ${note ? '' : 'hidden'}>${esc(note)}</textarea>
+    ${DROP_EQUIP.includes(ex.equip) ? `<label class="minw small muted">Peso mínimo ${ex.equip === 'Halteres' ? 'dos halteres' : 'da máquina/polia'}
+      <span class="inp inp-sm"><input type="text" inputmode="decimal" data-minw="${esc(slot.name)}" value="${kgStr(minWeight(slot.name))}" aria-label="Peso mínimo do equipamento"><span class="unit">kg</span></span></label>` : ''}
   </article>`;
 }
 
@@ -1308,6 +1386,11 @@ function dropSuggestions(slot, entry, last) {
 }
 function dropRows(slot, entry, last) {
   const sug = dropSuggestions(slot, entry, last);
+  const ls = entry.sets[entry.sets.length - 1];
+  const base = num(ls.w) ?? (last && last.sets[entry.sets.length - 1] ? last.sets[entry.sets.length - 1].w : null);
+  if (base && sug[0] === null) {
+    return `<div class="drop-note">Hoje <b>sem dropset</b>: ${fmtKg(base)} kg − 25% fica abaixo do peso mínimo do equipamento (${fmtKg(minWeight(slot.name))} kg). Faz a última série normal, perto da falha.</div>`;
+  }
   const labels = ['Drop 1 · −25%, até perto da falha', 'Drop 2 · opcional, mais −25%'];
   const rows = entry.drops.map((d, k) => {
     const ld = last && last.drops && last.drops[k];
@@ -1526,15 +1609,15 @@ function libraryOptions(selected) {
 function volumeCard(plan) {
   const v = weeklyVolume(plan);
   const rows = Object.entries(v).map(([g, n]) => {
-    const ok = n >= VOL_MIN && n <= VOL_MAX;
+    const ok = n >= volMin(g) && n <= VOL_MAX;
     const pct = Math.min(100, (n / 24) * 100);
     return `<div class="vol-row"><span class="vol-name">${g}</span>
-      <span class="vol-bar"><span class="vol-target" style="left:${(VOL_MIN / 24) * 100}%;width:${((VOL_MAX - VOL_MIN) / 24) * 100}%"></span><span class="vol-fill ${ok ? '' : 'warn'}" style="width:${pct}%"></span></span>
+      <span class="vol-bar"><span class="vol-target" style="left:${(volMin(g) / 24) * 100}%;width:${((VOL_MAX - volMin(g)) / 24) * 100}%"></span><span class="vol-fill ${ok ? '' : 'warn'}" style="width:${pct}%"></span></span>
       <span class="vol-n ${ok ? '' : 'warn'}">${kgStr(n)}${ok ? '' : ' ⚠️'}</span></div>`;
   }).join('');
   return `<div class="card" id="volume">
     <h2>Séries por músculo (semana)</h2>
-    <p class="small muted" style="margin-top:0">Alvo: ${VOL_MIN}–${VOL_MAX} séries por semana (zona sombreada). Músculos secundários dos compostos contam meia série.</p>
+    <p class="small muted" style="margin-top:0">Alvo: ${VOL_MIN}–${VOL_MAX} séries por semana (gémeos e core: ${VOL_MIN_OF.Gémeos}–${VOL_MAX}, só nos dias de pernas), na zona sombreada. Músculos secundários dos compostos contam meia série.</p>
     ${rows}
   </div>`;
 }
@@ -1873,6 +1956,14 @@ main.addEventListener('click', (ev) => {
     toast(r.swaps.length ? `Trocado por ${r.swaps.map((x) => x.name).join(', ')}` : `${n} excluído`);
     return;
   }
+  if (a === 'no-drop') {
+    const n = el.dataset.name;
+    if (!confirm(`Sem dropset em «${n}»?\n\nFica desligado para sempre neste exercício e o dropset passa para outro exercício do treino onde seja possível.`)) return;
+    const moved = disableDrop(n);
+    render();
+    toast(moved.length && moved[0] ? `Dropset passou para ${moved[0]}` : 'Dropset desligado');
+    return;
+  }
   if (a === 'pain-ex') {
     const n = el.dataset.name;
     if (!confirm(`«${n}» dói-te?\n\nVai ser excluído e trocado já por uma alternativa para o mesmo músculo, com menos carga na lombar e nas articulações (máquina ou polia sempre que possível), e os planos novos evitam exercícios parecidos. Podes voltar a incluí-lo no separador Plano.`)) return;
@@ -1974,6 +2065,13 @@ main.addEventListener('input', (ev) => {
 main.addEventListener('change', (ev) => {
   const el = ev.target;
   if (el.dataset.action === 'prog-exercise') { ui.progExercise = el.value; render(); return; }
+  if (el.dataset.minw !== undefined) {
+    const v = num(el.value);
+    if (v === null || v < 0 || v > 50) { el.value = kgStr(minWeight(el.dataset.minw)); return toast('Escreve o peso mínimo em kg'); }
+    db.minW = { ...(db.minW || {}), [el.dataset.minw]: v };
+    save(); render(); toast(`Peso mínimo: ${fmtKg(v)} kg`);
+    return;
+  }
 
   if (el.dataset.setting) {
     const k = el.dataset.setting;

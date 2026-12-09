@@ -1,6 +1,7 @@
 // Biblioteca de exercícios (gerada a partir da free-exercise-db, domínio público).
 // groups = em que "vagas" do plano o exercício pode entrar.
 // NUNCA incluir hip thrust / glute bridge nem walking lunges (o gerador também os bloqueia).
+// Sem dobradiça com carga (peso morto, RDL, stiff, good morning) nem leg press: dor na lombar.
 // Sem máquinas especiais pouco comuns: reverse hyperextension, GHD (glute ham raise),
 // belt squat, sled/trenó, pendulum squat, T-bar com apoio de peito…
 // (se um plano antigo ainda tiver um destes, é trocado sozinho — ver RETIRED no app.js).
@@ -104,8 +105,6 @@ const LIBRARY = [
   {"name": "Smith Machine Squat", "groups": ["squat_heavy", "quad_hyp"], "equip": "Smith", "type": "Composto", "muscles": ["quads"], "sec": ["calves", "glutes", "hamstrings", "lowerback"], "img": "Smith_Machine_Squat"},
   {"name": "Barbell Box Squat", "groups": ["squat_heavy"], "equip": "Barra", "type": "Composto", "muscles": ["quads"], "sec": ["calves", "glutes", "hamstrings", "lowerback"], "img": "Barbell_Squat_To_A_Bench"},
   {"name": "Narrow Stance Hack Squat", "groups": ["squat_heavy", "quad_hyp"], "equip": "Máquina", "type": "Composto", "muscles": ["quads"], "sec": ["calves", "glutes", "hamstrings"], "img": "Narrow_Stance_Hack_Squats"},
-  {"name": "Lever Leg Press", "groups": ["squat_heavy", "quad_hyp"], "equip": "Máquina", "type": "Composto", "muscles": ["quads"], "sec": ["calves", "glutes", "hamstrings"], "img": "Leg_Press"},
-  {"name": "Narrow Stance Leg Press", "groups": ["quad_hyp"], "equip": "Máquina", "type": "Composto", "muscles": ["quads"], "sec": ["calves", "glutes", "hamstrings"], "img": "Narrow_Stance_Leg_Press"},
   {"name": "Dumbbell Split Squat", "groups": ["quad_hyp"], "equip": "Halteres", "type": "Composto", "muscles": ["quads"], "sec": ["glutes", "hamstrings"], "img": "Split_Squat_with_Dumbbells"},
   {"name": "Dumbbell Lunge", "groups": ["quad_hyp"], "equip": "Halteres", "type": "Composto", "muscles": ["quads"], "sec": ["calves", "glutes", "hamstrings"], "img": "Dumbbell_Lunges"},
   {"name": "Smith Split Squat", "groups": ["quad_hyp"], "equip": "Smith", "type": "Composto", "muscles": ["quads"], "sec": ["calves", "glutes", "hamstrings"], "img": "Smith_Single-Leg_Split_Squat"},
@@ -113,22 +112,14 @@ const LIBRARY = [
   {"name": "Goblet Squat", "groups": ["quad_hyp"], "equip": "Halteres", "type": "Composto", "muscles": ["quads"], "sec": ["calves", "glutes", "hamstrings", "lowerback"], "img": "Dumbbell_Squat"},
   {"name": "Lever Leg Extension", "groups": ["quad_hyp", "quad_iso"], "equip": "Máquina", "type": "Isolamento", "muscles": ["quads"], "sec": [], "img": "Leg_Extensions"},
   {"name": "Single-Leg Leg Extension", "groups": ["quad_hyp", "quad_iso"], "equip": "Máquina", "type": "Isolamento", "muscles": ["quads"], "sec": [], "img": "Single-Leg_Leg_Extension"},
-  {"name": "Barbell Stiff Legged Deadlift", "groups": ["hinge"], "equip": "Barra", "type": "Composto", "muscles": ["hamstrings"], "sec": ["glutes", "lowerback"], "img": "Stiff-Legged_Barbell_Deadlift", "tempo": "estica"},
-  {"name": "Romanian Deadlift", "groups": ["hinge"], "equip": "Barra", "type": "Composto", "muscles": ["hamstrings"], "sec": ["calves", "glutes", "lowerback"], "img": "Romanian_Deadlift", "tempo": "estica"},
-  {"name": "Deadlift", "groups": ["hinge"], "equip": "Barra", "type": "Composto", "muscles": ["lowerback"], "sec": ["calves", "forearms", "glutes", "hamstrings", "lats", "upperback", "quads", "traps"], "img": "Barbell_Deadlift", "tempo": "Deadlift"},
-  {"name": "Smith Stiff-Legged Deadlift", "groups": ["hinge"], "equip": "Smith", "type": "Composto", "muscles": ["hamstrings"], "sec": ["glutes", "lowerback"], "img": "Smith_Machine_Stiff-Legged_Deadlift", "tempo": "estica"},
-  {"name": "Good Morning", "groups": ["hinge"], "equip": "Barra", "type": "Composto", "muscles": ["lowerback"], "sec": ["glutes", "hamstrings"], "img": "Stiff_Leg_Barbell_Good_Morning", "tempo": "estica"},
-  {"name": "Dumbbell Stiff-Legged Deadlift", "groups": ["hinge", "ham"], "equip": "Halteres", "type": "Composto", "muscles": ["hamstrings"], "sec": ["glutes", "lowerback"], "img": "Stiff-Legged_Dumbbell_Deadlift", "tempo": "estica"},
-  {"name": "Lever Lying Leg Curl", "groups": ["ham", "legcurl"], "equip": "Máquina", "type": "Isolamento", "muscles": ["hamstrings"], "sec": [], "img": "Lying_Leg_Curls", "tempo": "estica"},
-  {"name": "Lever Seated Leg Curl", "groups": ["ham", "legcurl"], "equip": "Máquina", "type": "Isolamento", "muscles": ["hamstrings"], "sec": [], "img": "Seated_Leg_Curl", "tempo": "estica", "words": "puxar"},
-  {"name": "Standing Leg Curl", "groups": ["ham", "legcurl"], "equip": "Máquina", "type": "Isolamento", "muscles": ["hamstrings"], "sec": [], "img": "Standing_Leg_Curl", "tempo": "estica"},
-  {"name": "Plate Hyperextension", "groups": ["lowerback"], "equip": "Peso corporal", "type": "Composto", "muscles": ["lowerback"], "sec": ["hamstrings", "glutes"], "img": "Hyperextensions_With_No_Hyperextension_Bench"},
+  {"name": "Lever Lying Leg Curl", "groups": ["ham", "legcurl", "ham_main"], "equip": "Máquina", "type": "Isolamento", "muscles": ["hamstrings"], "sec": [], "img": "Lying_Leg_Curls", "tempo": "estica"},
+  {"name": "Lever Seated Leg Curl", "groups": ["ham", "legcurl", "ham_main"], "equip": "Máquina", "type": "Isolamento", "muscles": ["hamstrings"], "sec": [], "img": "Seated_Leg_Curl", "tempo": "estica", "words": "puxar"},
+  {"name": "Standing Leg Curl", "groups": ["ham", "legcurl", "ham_main"], "equip": "Máquina", "type": "Isolamento", "muscles": ["hamstrings"], "sec": [], "img": "Standing_Leg_Curl", "tempo": "estica"},
   {"name": "45° Hyperextension", "groups": ["lowerback"], "equip": "Peso corporal", "type": "Composto", "muscles": ["lowerback"], "sec": ["glutes", "hamstrings"], "img": "Hyperextensions_Back_Extensions"},
-  {"name": "Cable Pull Through", "groups": ["ham"], "equip": "Polia", "type": "Composto", "muscles": ["hamstrings"], "sec": ["glutes", "lowerback"], "img": "Pull_Through", "tempo": "estica"},
+  {"name": "Cable Pull Through", "groups": ["ham", "ham_main"], "equip": "Polia", "type": "Composto", "muscles": ["hamstrings"], "sec": ["glutes", "lowerback"], "img": "Pull_Through", "tempo": "estica"},
   {"name": "Lever Standing Calf Raise", "groups": ["calves"], "equip": "Máquina", "type": "Isolamento", "muscles": ["calves"], "sec": [], "img": "Standing_Calf_Raises", "tempo": "gemeos"},
   {"name": "Lever Seated Calf Raise", "groups": ["calves"], "equip": "Máquina", "type": "Isolamento", "muscles": ["calves"], "sec": [], "img": "Seated_Calf_Raise", "tempo": "gemeos"},
   {"name": "Smith Calf Raise", "groups": ["calves"], "equip": "Smith", "type": "Isolamento", "muscles": ["calves"], "sec": [], "img": "Smith_Machine_Calf_Raise", "tempo": "gemeos"},
-  {"name": "Leg Press Calf Raise", "groups": ["calves"], "equip": "Máquina", "type": "Isolamento", "muscles": ["calves"], "sec": [], "img": "Calf_Press_On_The_Leg_Press_Machine", "tempo": "gemeos"},
   {"name": "Standing Dumbbell Calf Raise", "groups": ["calves"], "equip": "Halteres", "type": "Isolamento", "muscles": ["calves"], "sec": [], "img": "Standing_Dumbbell_Calf_Raise", "tempo": "gemeos"},
   {"name": "Cable Standing Crunch", "groups": ["abs"], "equip": "Polia", "type": "Isolamento", "muscles": ["abs"], "sec": [], "img": "Standing_Rope_Crunch", "words": "contrair"},
   {"name": "Cable Kneeling Crunch", "groups": ["abs"], "equip": "Polia", "type": "Isolamento", "muscles": ["abs"], "sec": [], "img": "Cable_Crunch", "words": "contrair"},

@@ -327,3 +327,10 @@ details.tempo[open] > summary::after { transform: none; content: "✕"; font-siz
 .mob-row { display: grid; grid-template-columns: 64px 1fr 34px; gap: 10px; align-items: center; padding: 3px 0; }
 .flex-due { border: 2px solid var(--sakura); }
 .routine-txt .tag { font-size: 11px; padding: 1px 7px; }
+
+/* Campos pequenos com unidade (peso mínimo, teste de flexibilidade) */
+.minw { display: flex; align-items: center; gap: 8px; margin-top: 8px; }
+.inp-sm, #flexibilidade .inp { position: relative; display: inline-block; }
+.inp-sm input { width: 84px; min-height: 36px; padding: 6px 30px 6px 10px; text-align: right; font-weight: 600; }
+#flexibilidade .inp input { width: 100%; padding-right: 40px; text-align: right; font-weight: 600; }
+.inp-sm .unit, #flexibilidade .inp .unit { position: absolute; right: 10px; top: 50%; transform: translateY(-50%); color: var(--muted); font-size: 13px; pointer-events: none; }

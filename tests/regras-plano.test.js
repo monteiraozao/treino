@@ -18,7 +18,13 @@ const APP = 'file://' + path.resolve(__dirname, '..', 'index.html');
 // Verificador independente: corre dentro da página, só usa LIBRARY.
 function checkPlans(n) {
   const L = Object.fromEntries(LIBRARY.map((e) => [e.name, e]));
-  const EXCLUDED = /thrust|bridge|hip raise|walking lunge/i;
+  // Excluídos: elevações de glúteos, walking lunges, dobradiça com carga (dor na lombar), leg press
+  const EXCLUDED = /thrust|bridge|hip raise|walking lunge|deadlift|\brdl\b|stiff|good morning|leg press/i;
+  // Variações do mesmo movimento (verificador próprio do teste)
+  const FAM = [[/leg extension/i, 'ext'], [/lying leg curl/i, 'curl-d'], [/seated leg curl/i, 'curl-s'], [/standing leg curl/i, 'curl-p'],
+    [/straight-arm/i, 'sa'], [/pulldown/i, 'pd'], [/pushdown/i, 'push'], [/overhead.*triceps|triceps.*overhead/i, 'oh'], [/hammer/i, 'ham'],
+    [/preacher/i, 'pre'], [/lateral raise/i, 'lat'], [/rear delt|reverse.*fly|face pull/i, 'rear'], [/fly|crossover|pec deck/i, 'fly'], [/calf/i, 'calf'], [/squat/i, 'sq'], [/crunch/i, 'cr']];
+  const fam = (n) => (FAM.find(([re]) => re.test(n)) || [])[1];
   const SQUAT = new Set(LIBRARY.filter((e) => e.type === 'Composto' && (e.groups.includes('squat_heavy') || e.groups.includes('quad_hyp'))).map((e) => e.name));
   const HINGE = new Set(LIBRARY.filter((e) => e.groups.includes('hinge')).map((e) => e.name));
   const legHeavy = (s) => (SQUAT.has(s.name) || HINGE.has(s.name)) && !['Peso corporal', 'Polia'].includes(L[s.name].equip);
@@ -49,7 +55,8 @@ function checkPlans(n) {
     }
     for (const [g, n] of Object.entries(vol)) {
       volStats[g] ||= { min: 99, max: 0 }; volStats[g].min = Math.min(volStats[g].min, n); volStats[g].max = Math.max(volStats[g].max, n);
-      if (n < 10 || n > 20) fails.push(`plano ${k + 1}: ${g} com ${n} séries por semana`);
+      const min = g === 'Gémeos' || g === 'Core' ? 6 : 10; // gémeos e core só nas pernas: mínimo 6
+      if (n < min || n > 20) fails.push(`plano ${k + 1}: ${g} com ${n} séries por semana`);
     }
     if (!sampleVol) sampleVol = vol;
     // Mesmo exercício em 2 dias da mesma semana
@@ -68,7 +75,23 @@ function checkPlans(n) {
       if (hi.filter(legHeavy).length > 1) bad('2 variações de peso morto');
       if (sq.length && hi.length) bad('agachamento e peso morto no mesmo dia');
       if ((dow === 2 || dow === 5) && !day.some((s) => L[s.name].groups.includes('core_stab'))) bad('dia de pernas sem core de estabilidade');
-      if (dow === 2) { if (!HINGE.has(names[0])) bad('principal de terça não é peso morto'); if (sq.length) bad('agachamento/leg press na terça'); mains[2][names[0]] = (mains[2][names[0]] || 0) + 1; }
+      if (dow === 2) {
+        if (!/leg curl|pull through/i.test(names[0])) bad('principal de terça não é leg curl/pull-through');
+        if (sq.length) bad('agachamento na terça');
+        if (names.some((x) => /hyperextension/i.test(x) && L[x].equip !== 'Peso corporal')) bad('hiperextensão com carga');
+        if (!day.some((s) => L[s.name].muscles[0] === 'quads' && L[s.name].equip === 'Máquina' && L[s.name].type === 'Isolamento')) bad('terça sem quadríceps leve em máquina');
+        mains[2][names[0]] = (mains[2][names[0]] || 0) + 1;
+      }
+      // Gémeos e core só nos dias de pernas
+      if (![2, 5].includes(dow) && day.some((s) => ['calves', 'abs', 'obliques'].includes(L[s.name].muscles[0]))) bad('gémeos/core fora dos dias de pernas');
+      // Nunca 2 variações do mesmo movimento no mesmo dia
+      const fs = names.map(fam).filter(Boolean);
+      if (new Set(fs).size !== fs.length) bad('2 variações do mesmo movimento');
+      // Dropsets: só máquina/polia/halteres, nunca força nem barra/Smith, peso −25% acima do mínimo
+      for (const s of day.filter((x) => x.drop)) {
+        const e = L[s.name];
+        if (!['Máquina', 'Polia', 'Halteres'].includes(e.equip) || s.role === 'forca') bad(`dropset proibido em ${s.name}`);
+      }
       if (dow === 5) { if (!SQUAT.has(names[0])) bad('principal de sexta não é agachamento'); if (hi.length) bad('peso morto na sexta'); mains[5][names[0]] = (mains[5][names[0]] || 0) + 1; }
       // Ordem: compostos pesados → compostos → isolamentos grandes → pequenos → lombar → core
       const rank = (s) => { const e = L[s.name], m = e.muscles[0];
@@ -118,7 +141,15 @@ function checkPlans(n) {
     }
   }
   const libExcluded = LIBRARY.filter((e) => EXCLUDED.test(e.name)).map((e) => e.name);
-  return { fails, mains, libExcluded, sample, sampleVol, volStats };
+  // Dropset impossível: −25% abaixo do peso mínimo → não sugere
+  db.exercises['Cable Curl'] = { next: 5 };       // 5 kg −25% = 3,75 → 2,5 (ainda ≥ 2,5): possível
+  db.exercises['Cable Lateral Raise'] = { next: 2.5 }; // 2,5 −25% → abaixo de 2,5: impossível
+  db.exercises['Lateral Raise'] = { next: 2 };     // halteres 2 kg −25% = 1,5 → 2 kg? passos de 1: 1 kg ≥ 1: possível
+  db.minW = { 'Cable Curl': 5 };                    // mínimo editado para 5 kg → impossível
+  const dropMin = { cableCurl: canDropset('Cable Curl', 'volume'), cableLat: canDropset('Cable Lateral Raise', 'volume'), lat: canDropset('Lateral Raise', 'volume'),
+    barbell: canDropset('Barbell Curl', 'volume'), forca: canDropset('Lever Lying Leg Curl', 'forca') };
+  db.minW = {}; db.exercises = {};
+  return { fails, mains, libExcluded, sample, sampleVol, volStats, dropMin };
 }
 
 (async () => {
@@ -134,9 +165,13 @@ function checkPlans(n) {
     console.log(`Violações: ${r.fails.length}`);
     r.fails.slice(0, 20).forEach((f) => console.log('  ✗ ' + f));
     console.log(`Exercícios excluídos ainda na biblioteca: ${r.libExcluded.length ? r.libExcluded.join(', ') : 'nenhum'}`);
-    console.log('Principal de terça (peso morto):', JSON.stringify(r.mains[2]));
+    console.log('Principal de terça (posteriores sem lombar):', JSON.stringify(r.mains[2]));
+    const dm = r.dropMin;
+    const dmOk = !dm.cableCurl && !dm.cableLat && dm.lat && !dm.barbell && !dm.forca;
+    console.log(`Dropset possível? polia 2,5 kg: ${dm.cableLat ? 'sim' : 'não'} · polia 5 kg com mínimo 5 kg: ${dm.cableCurl ? 'sim' : 'não'} · halteres 2 kg: ${dm.lat ? 'sim' : 'não'} · barra: ${dm.barbell ? 'sim' : 'não'} · força: ${dm.forca ? 'sim' : 'não'} → ${dmOk ? 'certo' : 'ERRADO'}`);
+    if (!dmOk) ok = false;
     console.log('Principal de sexta (agachamento):', JSON.stringify(r.mains[5]));
-    console.log('\nSéries por semana (mín.–máx. nos 200 planos):');
+    console.log('\nSéries por semana (mín.–máx. nos 200 planos; alvo 10–20, gémeos e core 6–20):');
     console.log('  ' + Object.entries(r.volStats).map(([g, x]) => `${g} ${x.min}–${x.max}`).join(' · '));
     console.log('\nExemplo de plano gerado:');
     for (const d of [1, 2, 3, 4, 5]) console.log(`  ${['', 'Seg Upper', 'Ter Lower', 'Qua Push', 'Qui Pull', 'Sex Legs'][d]}: ${r.sample[d].join(' | ')}`);
@@ -169,7 +204,7 @@ function checkPlans(n) {
       return { version: stored.version, rules: p.rules, problems: planProblems(p), tue: p.days[2].map((s) => s.name), fri: p.days[5].map((s) => s.name),
         sessions: stored.sessions.length, weights: stored.exercises };
     });
-    const migOk = m.version >= 3 && m.rules >= 6 && !Object.keys(m.problems).length && m.sessions === 1
+    const migOk = m.version >= 3 && m.rules >= 7 && !Object.keys(m.problems).length && m.sessions === 1
       && m.weights['Smith Machine Squat'].next === 62.5 && m.weights['Romanian Deadlift'].next === 80;
     console.log(`\nDados antigos (v2) → abertos: formato v${m.version}, regras v${m.rules}, problemas: ${Object.keys(m.problems).length}`);
     console.log('  Terça nova:', m.tue.join(' | '));
@@ -187,22 +222,32 @@ function checkPlans(n) {
       const after = plan.days[3].find((s) => s.id === before.id);
       const swap = { from: before.name, to: after.name, sameMuscle: LIB[after.name].muscles[0] === LIB[before.name].muscles[0],
         sameReps: after.sets === before.sets && after.repMin === before.repMin && after.repMax === before.repMax, valid: planIsValid(plan) && !!ex };
-      // Dói-me: peso morto principal de terça com barra
-      plan.days[2][0].name = 'Deadlift';
-      const r = excludeExercise('Deadlift', 'dor');
-      const main = plan.days[2][0].name;
+      // Dói-me: supino com barra como principal do Push
+      const PAIN = 'Bench Press';
+      for (const d of [1, 3]) if (plan.days[d][0].name === PAIN) plan.days[d][0].name = 'Lever Chest Press';
+      plan.days[3][0].name = PAIN;
+      const r = excludeExercise(PAIN, 'dor');
+      const main = plan.days[3][0].name;
       const counts = {};
-      for (let k = 0; k < 50; k++) { const p = generatePlan(idx + 1); const m = p.days[2][0].name; counts[m] = (counts[m] || 0) + 1; }
-      const barbellHinge = Object.keys(counts).filter((n) => LIB[n].equip === 'Barra');
-      return { swap, pain: { ok: r.ok, main, equip: LIB[main].equip, hinge: LIB[main].groups.includes('hinge'), load: jointLoad(LIB[main]), before: jointLoad(LIB.Deadlift), valid: planIsValid(plan),
-        listed: (db.excludedWhy || {}).Deadlift, barbellHinge, counts } };
+      for (let k = 0; k < 50; k++) { const p = generatePlan(idx + 1); for (const d of [1, 3]) { const m = p.days[d][0].name; counts[m] = (counts[m] || 0) + 1; } }
+      const barbellPress = Object.keys(counts).filter((n) => LIB[n].equip === 'Barra');
+      // "Sem dropset aqui": desliga e passa para outro exercício do treino
+      const dDay = [1, 2, 3, 4, 5].find((d) => plan.days[d].some((s) => s.drop));
+      const dName = plan.days[dDay].find((s) => s.drop).name;
+      const moved = disableDrop(dName);
+      const noDrop = { name: dName, moved: moved[0], off: !plan.days[dDay].find((s) => s.name === dName).drop, stillOne: plan.days[dDay].some((s) => s.drop),
+        never: Array.from({ length: 30 }, () => generatePlan(idx + 1)).every((p) => !Object.values(p.days).flat().some((s) => s.name === dName && s.drop)) };
+      return { swap, noDrop, pain: { ok: r.ok, main, equip: LIB[main].equip, press: isPressComp(LIB[main]), load: jointLoad(LIB[main]), before: jointLoad(LIB[PAIN]), valid: planIsValid(plan),
+        listed: (db.excludedWhy || {})[PAIN], barbellPress, counts } };
     });
     const swapOk = t.swap.sameMuscle && t.swap.sameReps && t.swap.valid && t.swap.from !== t.swap.to;
     console.log(`\nTrocar exercício: ${t.swap.from} → ${t.swap.to} (mesmo músculo e reps: ${t.swap.sameMuscle && t.swap.sameReps ? 'sim' : 'NÃO'}, plano válido: ${t.swap.valid ? 'sim' : 'NÃO'})`);
-    const painOk = t.pain.ok && t.pain.hinge && t.pain.equip !== 'Barra' && t.pain.load < t.pain.before && t.pain.valid && t.pain.listed === 'dor' && !t.pain.barbellHinge.length;
-    console.log(`Dói-me: Deadlift → ${t.pain.main} (${t.pain.equip}, carga ${t.pain.before} → ${t.pain.load}, plano válido: ${t.pain.valid ? 'sim' : 'NÃO'})`);
-    console.log(`  50 planos novos, principal de terça: ${JSON.stringify(t.pain.counts)} → pesos mortos com barra: ${t.pain.barbellHinge.length}`);
-    if (!swapOk || !painOk) ok = false;
+    const painOk = t.pain.ok && t.pain.press && t.pain.equip !== 'Barra' && t.pain.load < t.pain.before && t.pain.valid && t.pain.listed === 'dor' && !t.pain.barbellPress.length;
+    console.log(`Dói-me: Bench Press → ${t.pain.main} (${t.pain.equip}, carga ${t.pain.before} → ${t.pain.load}, plano válido: ${t.pain.valid ? 'sim' : 'NÃO'})`);
+    console.log(`  50 planos novos: supinos com barra como principal → ${t.pain.barbellPress.length}`);
+    const nd = t.noDrop, ndOk = nd.off && nd.stillOne && nd.never;
+    console.log(`Sem dropset aqui: ${nd.name} → dropset passou para ${nd.moved || '(nenhum possível)'}; nunca mais com dropset em 30 planos: ${nd.never ? 'sim' : 'NÃO'}`);
+    if (!swapOk || !painOk || !ndOk) ok = false;
     if (errors.length) console.log('Erros na página:', errors);
   } finally {
     await browser.close();
