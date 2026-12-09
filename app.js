@@ -47,13 +47,14 @@ const MUSCLE_PT = {
 // ---------------------------------------------------------------------
 const T = (role, groups, sets, reps) => ({ role, groups, sets, reps });
 const TEMPLATES = {
-  1: [ // Upper — 18 séries
+  1: [ // Upper — 18 séries. 1 pressão + 1 puxada/remada como principais, depois
+       // isolamentos equilibrados: empurrar (laterais, tríceps) = puxar (posterior, bíceps)
     T('forca', ['press_heavy'], 4, [5, 8]),
     T('forca', ['row_heavy', 'vpull_heavy'], 4, [5, 8]),
-    T('hiper', ['shoulder_press'], 3, [8, 12]),
-    T('hiper', ['vpull', 'row'], 3, [8, 12]),
+    T('hiper', ['rear_delt'], 3, [10, 15]),
+    T('volume', ['lateral'], 3, [12, 15]),
     T('volume', ['biceps', 'biceps2'], 2, [12, 15]),
-    T('volume', ['triceps'], 2, [12, 15]),
+    T('volume', ['triceps_iso'], 2, [12, 15]),
   ],
   2: [ // Lower (dobradiça da anca) — 17 séries. Principal: variante de peso morto. Sem agachamentos.
     T('forca', ['hinge'], 4, [5, 8]),
@@ -63,20 +64,21 @@ const TEMPLATES = {
     T('volume', ['abs'], 2, [12, 15]),
     T('volume', ['obliques'], 2, [12, 15]),
   ],
-  3: [ // Push — 17 séries
-    T('forca', ['press_heavy'], 3, [5, 8]),
-    T('hiper', ['chest_hyp'], 3, [8, 12]),
+  3: [ // Push — 17 séries. Máx. 2 pressões compostas; isolamento de peito,
+       // lateral e tríceps (2 isolamentos de 2 séries, ou 1 de 3)
+    T('forca', ['press_heavy'], 4, [5, 8]),
     T('hiper', ['shoulder_press'], 3, [8, 12]),
+    T('hiper', ['chest_iso'], 3, [10, 15]),
     T('volume', ['lateral'], 3, [12, 15]),
-    T('volume', ['triceps'], 3, [12, 15]),
-    T('volume', ['triceps'], 2, [12, 15]),
+    T('volume', ['triceps_iso'], 2, [12, 15]),
+    T('volume', ['triceps_iso'], 2, [12, 15]),
   ],
-  4: [ // Pull — 17 séries
-    T('forca', ['vpull_heavy'], 3, [5, 8]),
+  4: [ // Pull — 18 séries. Máx. 2 puxadas/remadas compostas; deltoide posterior; máx. 2 de bíceps
+    T('forca', ['vpull_heavy'], 4, [5, 8]),
     T('hiper', ['row'], 3, [8, 12]),
-    T('hiper', ['vpull', 'lat_iso'], 3, [8, 12]),
+    T('hiper', ['lat_iso'], 3, [10, 15]),
     T('volume', ['rear_delt'], 3, [12, 15]),
-    T('volume', ['biceps'], 3, [12, 15]),
+    T('volume', ['biceps'], 3, [10, 12]),
     T('volume', ['biceps2'], 2, [12, 15]),
   ],
   5: [ // Legs (agachamento) — 18 séries. Principal: variante de agachamento. Sem peso morto.
@@ -303,7 +305,7 @@ const planNames = (plan) => (plan ? Object.values(plan.days).flat().map((s) => s
 //     movimento pesado 2 vezes (ex. 2 supinos pesados).
 // Se o plano gerado falhar, é gerado de novo.
 // ---------------------------------------------------------------------
-const RULES_VERSION = 3; // sobe quando as regras mudam: o plano atual é refeito
+const RULES_VERSION = 4; // sobe quando as regras mudam: o plano atual é refeito
 const LEG_PATTERNS = ['squat', 'hinge'];
 const PATTERN_PT = { squat: 'agachamento', hinge: 'peso morto', hpress: 'supino', vpress: 'press de ombros', row: 'remada', vpull: 'puxada' };
 const DAY_PATTERN = { 2: 'hinge', 5: 'squat' }; // padrão principal obrigatório nos dias de pernas
@@ -344,13 +346,71 @@ function dayProblems(dow, slots) {
     // no dia de dobradiça não entra nenhum agachamento (e vice-versa), nem leve
     if (slots.some((s) => movePattern(LIB[s.name]) === other)) errs.push(`não pode ter ${PATTERN_PT[other]} neste dia`);
   }
+  errs.push(...balanceProblems(dow, slots));
   if (slots.some((s) => BANNED.test(s.name))) errs.push('exercício proibido');
   if (new Set(slots.map((s) => s.name)).size !== slots.length) errs.push('exercício repetido');
   return errs;
 }
+
+// ---------------------------------------------------------------------
+// EQUILÍBRIO DOS TREINOS DE TRONCO + séries por treino
+//   Push (quarta): máx. 2 pressões compostas; ≥1 isolamento de peito;
+//     ≥1 lateral de ombro; tríceps = 1 isolamento de ≤3 séries ou 2 de 2.
+//   Pull (quinta): máx. 2 puxadas/remadas compostas; ≥1 deltoide
+//     posterior; máx. 2 exercícios de bíceps.
+//   Upper (segunda): 1.º uma pressão composta, 2.º uma puxada/remada
+//     composta, o resto isolamentos; séries de empurrar ≈ séries de puxar.
+//   Todos: 15–18 séries por treino.
+// ---------------------------------------------------------------------
+const MIN_SETS = 15, MAX_SETS = 18;
+const exOf = (s) => LIB[s.name] || {};
+const isPressComp = (e) => e.type === 'Composto' && (['hpress', 'vpress'].includes(movePattern(e)) || (e.muscles || [])[0] === 'triceps');
+const isPullComp = (e) => ['row', 'vpull'].includes(movePattern(e));
+const isChestIso = (e) => e.type === 'Isolamento' && (e.groups || []).includes('chest_hyp');
+const isLateral = (e) => (e.groups || []).includes('lateral');
+const isRearDelt = (e) => (e.groups || []).includes('rear_delt');
+const isTricepsIso = (e) => e.type === 'Isolamento' && (e.muscles || [])[0] === 'triceps';
+const isBiceps = (e) => (e.muscles || [])[0] === 'biceps';
+const PUSH_MUSCLES = ['chest', 'shoulders', 'triceps'], PULL_MUSCLES = ['lats', 'upperback', 'rear', 'biceps'];
+function balanceProblems(dow, slots) {
+  const errs = [];
+  const exs = slots.map(exOf);
+  const count = (f) => exs.filter(f).length;
+  const total = slots.reduce((t, s) => t + (s.sets || 0), 0);
+  if (slots.every((s) => s.sets) && (total < MIN_SETS || total > MAX_SETS)) errs.push(`tem ${total} séries (tem de ficar entre ${MIN_SETS} e ${MAX_SETS})`);
+  if (dow === 2 || dow === 5) return errs;
+  // Tríceps e bíceps (em todos os dias de tronco)
+  const tri = slots.filter((s) => isTricepsIso(exOf(s)));
+  if (tri.length > 2 || (tri.length === 2 && tri.some((s) => s.sets > 2)) || (tri.length === 1 && tri[0].sets > 3)) errs.push('tríceps a mais (1 isolamento até 3 séries, ou 2 de 2 séries)');
+  if (count(isBiceps) > 2) errs.push('mais de 2 exercícios de bíceps');
+  if (dow === 3) {
+    if (count(isPressComp) > 2) errs.push('mais de 2 pressões compostas');
+    if (!count(isChestIso)) errs.push('falta um isolamento de peito');
+    if (!count(isLateral)) errs.push('falta um exercício de ombro lateral');
+  }
+  if (dow === 4) {
+    if (count(isPullComp) > 2) errs.push('mais de 2 puxadas/remadas compostas');
+    if (!count(isRearDelt)) errs.push('falta um exercício de deltoide posterior');
+  }
+  if (dow === 1) {
+    if (!exs[0] || !isPressComp(exs[0])) errs.push('o 1.º exercício tem de ser uma pressão composta');
+    if (!exs[1] || !isPullComp(exs[1])) errs.push('o 2.º exercício tem de ser uma puxada/remada composta');
+    if (exs.slice(2).some((e) => isPressComp(e) || isPullComp(e))) errs.push('depois dos 2 principais só isolamentos');
+    const side = (list) => slots.filter((s) => list.includes((exOf(s).muscles || [])[0])).reduce((t, s) => t + (s.sets || 0), 0);
+    if (Math.abs(side(PUSH_MUSCLES) - side(PULL_MUSCLES)) > 3) errs.push('desequilíbrio entre empurrar e puxar');
+  }
+  return errs;
+}
+
 function planProblems(plan) {
   const out = {};
   for (const dow of [1, 2, 3, 4, 5]) { const e = dayProblems(dow, plan.days[dow] || []); if (e.length) out[dow] = e; }
+  // Na mesma semana, o mesmo exercício nunca aparece em 2 dias diferentes
+  const seenDay = {};
+  for (const dow of [1, 2, 3, 4, 5]) for (const s of plan.days[dow] || []) {
+    if (seenDay[s.name] && seenDay[s.name] !== dow) (out[dow] ||= []).push(`${s.name} já está em ${DIAS[seenDay[s.name]]}`);
+    else seenDay[s.name] = dow;
+  }
   return out;
 }
 const planIsValid = (plan) => !Object.keys(planProblems(plan)).length;
@@ -1579,9 +1639,9 @@ main.addEventListener('click', (ev) => {
   }
   if (a === 'add-ex') {
     const used = new Set(planNames(db.plans[idx]));
-    const ok = (e) => usable(e) && !dayProblems(dow, [...db.plans[idx].days[dow], { name: e.name, role: 'volume' }]).length;
+    const ok = (e) => usable(e) && !dayProblems(dow, [...db.plans[idx].days[dow], { name: e.name, role: 'volume', sets: 3 }]).length;
     const ex = LIBRARY.find((e) => !used.has(e.name) && ok(e)) || LIBRARY.find(ok);
-    if (!ex) return toast('Não há exercícios que cumpram as regras');
+    if (!ex) return toast('Não dá para acrescentar: passava das 18 séries ou quebrava as regras');
     db.plans[idx].days[dow].push({ id: uid(), name: ex.name, role: 'volume', sets: 3, repMin: 12, repMax: 15 });
     clearDrafts(dow); save(); render();
     const list = [...document.querySelectorAll('details.ex-edit')].filter((d) => d.querySelector(`[data-dow="${dow}"]`));
@@ -1653,10 +1713,18 @@ main.addEventListener('change', (ev) => {
       if (k === 'name' && BANNED.test(el.value)) { el.value = slot.name; return toast('Esse exercício não é permitido'); }
       const trial = db.plans[idx].days[dow].map((s, j) => (j === i ? { ...s, [k]: el.value } : s));
       const errs = dayProblems(dow, trial);
+      const otherDay = k === 'name' && [1, 2, 3, 4, 5].find((d) => d !== dow && (db.plans[idx].days[d] || []).some((s) => s.name === el.value));
+      if (otherDay) errs.unshift(`${el.value} já está em ${DIAS[otherDay]}`);
       if (errs.length) { el.value = slot[k]; return toast(`⚠️ Não dá: ${errs[0]}`); }
       slot[k] = el.value;
     }
     else if (k === 'drop') slot.drop = el.checked;
+    else if (k === 'sets') {
+      const v = Math.max(1, parseInt(el.value, 10) || 1);
+      const errs = dayProblems(dow, db.plans[idx].days[dow].map((s, j) => (j === i ? { ...s, sets: v } : s)));
+      if (errs.length) { el.value = slot.sets; return toast(`⚠️ Não dá: ${errs[0]}`); }
+      slot.sets = v;
+    }
     else slot[k] = Math.max(1, parseInt(el.value, 10) || 1);
     if (slot.drop && !canDropset(slot.name, slot.role, true)) slot.drop = false; // nunca em barra/força
     if (!slot.drop) delete slot.drop;

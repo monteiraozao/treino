@@ -1,8 +1,8 @@
 // =====================================================================
 // Service worker: guarda a app em cache para funcionar offline.
-// IMPORTANTE: ao publicar alterações, sobe a versão (v8 → v9...).
+// IMPORTANTE: ao publicar alterações, sobe a versão (v9 → v10...).
 // =====================================================================
-const CACHE = 'treino-v9';
+const CACHE = 'treino-v10';
 const IMG_CACHE = 'treino-imagens-v1'; // imagens dos exercícios (não muda com as versões)
 
 const ASSETS = [
