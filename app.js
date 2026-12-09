@@ -16,7 +16,8 @@ const OLD_KEY = 'planoTreino.v1';
 const DIAS = ['Domingo', 'Segunda', 'Terça', 'Quarta', 'Quinta', 'Sexta', 'Sábado'];
 const DIAS_CURTOS = ['Dom', 'Seg', 'Ter', 'Qua', 'Qui', 'Sex', 'Sáb'];
 const ORDEM_DIAS = [1, 2, 3, 4, 5, 6, 0];
-const DAY_NAMES = { 1: 'Upper', 2: 'Lower', 3: 'Push', 4: 'Pull', 5: 'Legs' };
+const DAY_NAMES = { 1: 'Upper', 2: 'Lower', 3: 'Push', 4: 'Pull', 5: 'Legs', 6: 'Mobilidade', 0: 'Mobilidade' };
+const WEEKEND = [6, 0]; // sábado e domingo: mobilidade em casa
 const WEEKS_PER_PLAN = 4;
 const BANNED = /thrust|bridge|hip raise|walking lunge|afundos? a andar/i; // nunca elevações de glúteos nem walking lunges
 const DATA_VERSION = 3; // v3: planos refeitos com as regras dos compostos pesados
@@ -65,7 +66,7 @@ const TEMPLATES = {
     T('hiper', ['glute_iso'], 3, [10, 15]),
     T('volume', ['abductors'], 3, [12, 15]),
     T('volume', ['lowerback'], 2, [12, 15]),
-    T('volume', ['abs'], 3, [12, 15]),
+    T('volume', ['core_stab'], 3, [8, 12]), // estabilidade da coluna: dead bug ou prancha
   ],
   3: [ // Push — 18 séries. Máx. 2 pressões compostas; isolamento de peito,
        // lateral e tríceps (2 isolamentos de 2 séries, ou 1 de 3)
@@ -93,7 +94,7 @@ const TEMPLATES = {
     T('volume', ['legcurl'], 2, [12, 15]),
     T('volume', ['adductors'], 2, [12, 15]),
     T('volume', ['calves'], 2, [12, 15]),
-    T('volume', ['abs', 'obliques'], 2, [12, 15]),
+    T('volume', ['core_stab'], 2, [8, 12]), // estabilidade da coluna: dead bug ou prancha
   ],
 };
 
@@ -174,6 +175,12 @@ const TEMPO_RULES = {
   'Ab Rollout (joelhos)': { code: '3-0-1-0', label: 'Abdominal',
     text: 'Rola para a frente em 3 s · volta controlado, sem arquear as costas',
     tip: 'Vai só até onde consegues manter as costas direitas. Volta a puxar com a barriga, não com os braços.' },
+  'Dead Bug': { code: '2-1-2-0', label: 'Estabilidade da coluna',
+    text: 'Estica braço e perna opostos em 2 s · pausa 1 s · volta em 2 s (cada lado = 1 rep)',
+    tip: 'Lombar colada ao chão o tempo todo: se descolar, não estiques tanto. Expira ao esticar.' },
+  'Prancha': { code: 'isom.', label: 'Estabilidade da coluna',
+    text: 'Aguenta 30–45 s · regista os segundos nas reps',
+    tip: 'Corpo direito da cabeça aos calcanhares: aperta glúteos e barriga, não deixes a anca cair nem subir.' },
   'Hanging Leg Raise': { code: '2-0-1-1', down: '2', up: 'controlado', top: '1', label: 'Abdominal',
     tip: 'Sobe as pernas enrolando a bacia, sem balançar o corpo. Desce em 2 s sem deixar cair.' },
 };
@@ -235,6 +242,8 @@ function freshDb() {
     sessions: [],  // treinos terminados
     drafts: {},    // treinos em curso
     bodyweight: [], // peso corporal: [{ date, kg }]
+    home: {},       // mobilidade em casa (fim de semana): { 'AAAA-MM-DD': { done: [bool] } }
+    flex: [],       // teste de flexibilidade mensal: [{ date, cm }]
     excluded: [],   // exercícios excluídos ("Não tenho isto no ginásio" ou "Dói-me")
     excludedWhy: {}, // porquê: { nome: 'equip' | 'dor' }
   };
@@ -311,7 +320,7 @@ const planNames = (plan) => (plan ? Object.values(plan.days).flat().map((s) => s
 //     movimento pesado 2 vezes (ex. 2 supinos pesados).
 // Se o plano gerado falhar, é gerado de novo.
 // ---------------------------------------------------------------------
-const RULES_VERSION = 5; // sobe quando as regras mudam: o plano atual é refeito
+const RULES_VERSION = 6; // sobe quando as regras mudam: o plano atual é refeito
 const LEG_PATTERNS = ['squat', 'hinge'];
 const PATTERN_PT = { squat: 'agachamento', hinge: 'peso morto', hpress: 'supino', vpress: 'press de ombros', row: 'remada', vpull: 'puxada' };
 const DAY_PATTERN = { 2: 'hinge', 5: 'squat' }; // padrão principal obrigatório nos dias de pernas
@@ -346,6 +355,7 @@ function dayProblems(dow, slots) {
   const seen = new Set();
   for (const { p } of heavy) { if (seen.has(p)) errs.push(`2 exercícios pesados de ${PATTERN_PT[p]}`); seen.add(p); }
   const want = DAY_PATTERN[dow];
+  if (want && !slots.some((s) => (exOf(s).groups || []).includes('core_stab'))) errs.push('falta um exercício de estabilidade da coluna (dead bug ou prancha)');
   if (want) {
     const other = want === 'hinge' ? 'squat' : 'hinge';
     if (!slots.length || heavyPattern(slots[0]) !== want) errs.push(`o exercício principal tem de ser uma variante de ${PATTERN_PT[want]}`);
@@ -372,6 +382,8 @@ function dayProblems(dow, slots) {
 //   Todos: 15–18 séries por treino.
 // ---------------------------------------------------------------------
 const MIN_SETS = 15, MAX_SETS = 18;
+const HOLD_SECS = [30, 45]; // exercícios isométricos (prancha): segundos em vez de reps
+const repUnit = (name) => ((LIB[name] || {}).hold ? 's' : 'reps');
 
 // ORDEM NO TREINO: compostos pesados → outros compostos dos padrões principais
 // → isolamentos de músculos grandes → músculos pequenos → lombar → core.
@@ -497,7 +509,8 @@ function generateDay(dow, used, exclude, soft) {
       for (const f of tries) { cands = pool.filter(f); if (cands.length) break; }
       const ex = pick(cands);
       taken.add(ex.name);
-      return { id: uid(), name: ex.name, role: t.role, sets: t.sets, repMin: t.reps[0], repMax: t.reps[1] };
+      const [repMin, repMax] = ex.hold ? HOLD_SECS : t.reps; // prancha: segundos
+      return { id: uid(), name: ex.name, role: t.role, sets: t.sets, repMin, repMax };
     });
     // Precisa de pelo menos um exercício onde caiba um dropset:
     // se não houver, troca o último de hipertrofia/volume por um que dê.
@@ -543,22 +556,31 @@ function generatePlan(idx, avoid = [], keep = {}, base = null) {
 const DAY_TYPE = { 1: 'upper', 2: 'lower', 3: 'upper', 4: 'pull', 5: 'lower' };
 const shuffle = (arr) => arr.map((v) => [Math.random(), v]).sort((a, b) => a[0] - b[0]).map((x) => x[1]);
 const freshFirst = (arr, prev) => shuffle(arr).sort((a, b) => prev.has(a.name) - prev.has(b.name));
+// Aquecimento (~7 min): 1 torácica + 1 costas de cima + 1 anca + 1 do dia.
+// Alongamentos (~7 min): sempre posteriores e flexores da anca; nos dias de
+// tronco também peito/ombros; o resto (até 5) segue os músculos do dia.
+const ROUTINES_VERSION = 2; // sobe quando as regras do aquecimento/alongamentos mudam
+const TRUNK_DAYS = [1, 3, 4];
 function addRoutines(plan, prev, dows = [1, 2, 3, 4, 5]) {
   plan.warmup ||= {}; plan.stretch ||= {};
   for (const dow of dows) {
     const prevW = new Set((prev && prev.warmup && prev.warmup[dow]) || []);
-    plan.warmup[dow] = freshFirst(MOBILITY.filter((m) => m.type.includes(DAY_TYPE[dow])), prevW).slice(0, 4).map((m) => m.name);
+    plan.warmup[dow] = ['toracica', 'costas', 'anca', 'dia'].map((cat) =>
+      freshFirst(MOBILITY.filter((m) => m.cat === cat && (cat !== 'dia' || m.type.includes(DAY_TYPE[dow]))), prevW)[0].name);
 
     const { prim } = dayMuscles(plan.days[dow]);
     const prevS = new Set((prev && prev.stretch && prev.stretch[dow]) || []);
-    const cands = freshFirst(STRETCHES.filter((x) => x.muscles.some((m) => prim.has(m))), prevS);
-    const chosen = [], covered = new Set();
-    for (const x of cands) { // 1.º: um alongamento por músculo ainda não coberto
-      if (chosen.length < 4 && x.muscles.some((m) => prim.has(m) && !covered.has(m))) { chosen.push(x); x.muscles.forEach((m) => covered.add(m)); }
+    const keys = TRUNK_DAYS.includes(dow) ? ['ham', 'hipflex', 'chest'] : ['ham', 'hipflex'];
+    const chosen = keys.map((k) => freshFirst(STRETCHES.filter((x) => x.key === k), prevS)[0]);
+    const covered = new Set(chosen.flatMap((x) => x.muscles));
+    const rest = freshFirst(STRETCHES.filter((x) => !x.key && x.muscles.some((m) => prim.has(m))), prevS);
+    for (const x of rest) { // um alongamento por músculo do dia ainda não coberto
+      if (chosen.length < 5 && x.muscles.some((m) => prim.has(m) && !covered.has(m))) { chosen.push(x); x.muscles.forEach((m) => covered.add(m)); }
     }
-    for (const x of cands) if (chosen.length < 4 && !chosen.includes(x)) chosen.push(x);
+    for (const x of rest) if (chosen.length < 5 && !chosen.includes(x)) chosen.push(x);
     plan.stretch[dow] = chosen.map((x) => x.name);
   }
+  plan.routinesV = ROUTINES_VERSION;
 }
 
 // ---------------------------------------------------------------------
@@ -754,7 +776,11 @@ function getPlan(idx) {
   }
   if (idx >= planIndex() && (db.plans[idx].rules !== RULES_VERSION || !planIsValid(db.plans[idx]))) refreshPlanRules(idx);
   if (idx >= planIndex() && planNames(db.plans[idx]).some((n) => !usableName(n))) { swapUnavailable(idx); save(); }
-  if (!db.plans[idx].warmup) { addRoutines(db.plans[idx], db.plans[idx - 1]); save(); } // planos antigos
+  if (!db.plans[idx].warmup || (idx >= planIndex() && db.plans[idx].routinesV !== ROUTINES_VERSION)) { // planos antigos
+    addRoutines(db.plans[idx], db.plans[idx - 1]);
+    for (const d of Object.values(db.drafts)) { d.warmup = []; d.stretch = []; } // os vistos eram de outra lista
+    save();
+  }
   if (!db.plans[idx].dropsets) { addDropsets(db.plans[idx], db.plans[idx - 1]); save(); } // planos de antes dos dropsets
   return db.plans[idx];
 }
@@ -1033,9 +1059,10 @@ function renderTreino() {
 
   const chips = ORDEM_DIAS.map((d) => {
     const cls = ['chip', d === dow && 'active', d === todayDow && 'today', isRestDay(d) && 'rest'].filter(Boolean).join(' ');
-    return `<button class="${cls}" data-action="pick-day" data-dow="${d}">${DIAS_CURTOS[d]}${DAY_NAMES[d] ? ' · ' + DAY_NAMES[d] : ''}</button>`;
+    return `<button class="${cls}" data-action="pick-day" data-dow="${d}">${DIAS_CURTOS[d]}${DAY_NAMES[d] ? ' · ' + (WEEKEND.includes(d) ? 'Mob.' : DAY_NAMES[d]) : ''}</button>`;
   }).join('');
 
+  if (WEEKEND.includes(dow)) { view.innerHTML = `<div class="chips">${chips}</div>${homeCard(dateOfDow(dow))}`; return; }
   if (isRestDay(dow)) {
     const options = [1, 2, 3, 4, 5].map((d) => `<button class="btn" data-action="pick-day" data-dow="${d}">${DIAS_CURTOS[d]} · ${DAY_NAMES[d]}</button>`).join('');
     view.innerHTML = `<div class="chips">${chips}</div>
@@ -1073,7 +1100,6 @@ function renderTreino() {
   const draft = getDraft(iso, dow);
   const plan = getPlan(planIndex(iso));
   view.innerHTML = `<div class="chips">${chips}</div>${todayCard}
-    ${rirInfo()}
     ${warmupCard(plan.warmup[dow] || [], draft)}
     ${slots.map((slot, i) => exerciseCard(slot, draft.entries[i])).join('')}
     ${stretchCard(plan.stretch[dow] || [], draft)}
@@ -1082,13 +1108,93 @@ function renderTreino() {
     <p class="small muted" style="text-align:center">Tudo o que escreves fica guardado automaticamente.</p>`;
 }
 
-function rirInfo() {
-  return `<details class="card info">
-    <summary><b>O que é o RIR?</b><span class="muted small">repetições em reserva</span></summary>
-    <p>RIR é quantas repetições ainda conseguias fazer, com boa técnica, quando paras a série. <b>RIR 0</b> = não dava para mais nenhuma (falha). <b>RIR 2</b> = ainda tinhas mais 2.</p>
-    <p>Alvos: <b>Força RIR 2</b> · <b>Hipertrofia RIR 1–2</b> · <b>Volume RIR 0–1</b> (a última série perto da falha).</p>
-    <p class="muted">Registar o RIR é opcional, mas ajuda: se fizeres o máximo de reps e ainda sobrar muito, a app sugere uma subida maior; se chegares à falha abaixo do alvo de reps, mantém o peso.</p>
-  </details>`;
+// =====================================================================
+// MOBILIDADE EM CASA (sábado e domingo): ~15 min, sem pesos.
+// A rotina muda de semana para semana (e sábado ≠ domingo), sem precisar de
+// ser guardada: é sorteada com uma "semente" que depende da semana.
+// =====================================================================
+const dateOfDow = (dow) => addDays(isoDate(mondayOf(new Date())), (dow + 6) % 7); // dia desta semana (Seg–Dom)
+const absWeek = (iso) => Math.round(mondayOf(parseDate(iso)).getTime() / (7 * 864e5));
+function seeded(seed) { let x = (seed * 2654435761) >>> 0 || 1; return () => { x ^= x << 13; x >>>= 0; x ^= x >>> 17; x ^= x << 5; x >>>= 0; return x / 4294967296; }; }
+function pickHome(wk, dow, avoid = new Set()) {
+  const rnd = seeded(wk * 7 + dow + 101);
+  return HOME_PLAN.flatMap(([cat, n]) => HOME_MOBILITY.filter((x) => x.cat === cat)
+    .map((x) => [rnd(), x]).sort((a, b) => a[0] - b[0]).map((p) => p[1])
+    .sort((a, b) => avoid.has(a.name) - avoid.has(b.name)).slice(0, n));
+}
+function homeRoutine(iso) {
+  const wk = absWeek(iso), dow = parseDate(iso).getDay();
+  const lastWeek = new Set([...pickHome(wk - 1, 6), ...pickHome(wk - 1, 0)].map((x) => x.name));
+  const sat = pickHome(wk, 6, lastWeek);
+  if (dow === 6) return sat;
+  return pickHome(wk, 0, new Set([...lastWeek, ...sat.map((x) => x.name)]));
+}
+const homeState = (iso) => (db.home[iso] ||= { done: [] });
+function homeCard(iso) {
+  const list = homeRoutine(iso), st = homeState(iso);
+  const mins = Math.round(list.reduce((t, x) => t + x.secs + 20, 0) / 60);
+  const done = list.filter((_, i) => st.done[i]).length;
+  const CAT = { postura: 'Postura', toracica: 'Torácica', anca: 'Anca', posteriores: 'Posteriores', ombros: 'Ombros' };
+  const items = list.map((x, i) => {
+    const btn = `<button class="btn btn-sm play" data-action="home-timer" data-iso="${iso}" data-i="${i}" data-secs="${x.secs}" data-side="${x.side ? 1 : 0}">▶ ${fmtSec(x.secs)}</button>`;
+    return `<div class="routine ${st.done[i] ? 'done' : ''}">
+      <button class="tick" data-action="home-tick" data-iso="${iso}" data-i="${i}" aria-label="Marcar como feito">✓</button>
+      <div class="routine-txt"><span class="tag">${CAT[x.cat]}</span> <b>${esc(x.name)}</b> <span class="dose">${esc(x.dose)}</span><p>${esc(x.desc)}</p></div>${btn}
+    </div>`;
+  }).join('');
+  return `<div class="card routine-card">
+      <div class="row"><h2 style="margin:0">Mobilidade em casa</h2><span class="spacer"></span><span class="tag">~${mins} min · sem pesos</span></div>
+      <p class="small muted" style="margin:4px 0 6px">Postura, coluna torácica, anca, posteriores e ombros. Só precisas de um elástico e de um rolo de espuma. Muda todas as semanas.</p>
+      <p class="small"><b>${done}/${list.length}</b> feitos${done === list.length ? ' · 🌸 rotina completa!' : ''}</p>
+      ${items}
+    </div>
+    ${flexDue() ? flexCard() : ''}`;
+}
+
+// Dias com mobilidade: aquecimento/alongamentos nos treinos ou rotina de casa
+function mobilityDates() {
+  const set = new Set();
+  for (const s of db.sessions) if ((s.warmup || 0) + (s.stretch || 0) > 0) set.add(s.date);
+  for (const d of Object.values(db.drafts)) if ([...(d.warmup || []), ...(d.stretch || [])].some(Boolean)) set.add(d.date);
+  for (const [iso, h] of Object.entries(db.home || {})) if ((h.done || []).some(Boolean)) set.add(iso);
+  return set;
+}
+function mobilityCard() {
+  const dates = mobilityDates();
+  const mon = isoDate(mondayOf(new Date()));
+  const week = (start) => Array.from({ length: 7 }, (_, k) => addDays(start, k));
+  const thisWeek = week(mon), n = thisWeek.filter((d) => dates.has(d)).length;
+  const dots = thisWeek.map((d, k) => `<span class="mob-dot ${dates.has(d) ? 'on' : ''} ${d === todayIso() ? 'today' : ''}">${DIAS_CURTOS[(k + 1) % 7][0]}</span>`).join('');
+  const past = [1, 2, 3, 4, 5].map((w) => {
+    const start = addDays(mon, -7 * w), c = week(start).filter((d) => dates.has(d)).length;
+    return `<div class="mob-row"><span class="small muted">${fmtDate(start)}</span><span class="vol-bar"><span class="vol-fill ${c >= 7 ? '' : 'warn'}" style="width:${(c / 7) * 100}%"></span></span><b class="small">${c}/7</b></div>`;
+  }).join('');
+  return `<div class="card" id="mobilidade">
+    <div class="row"><h2 style="margin:0">Mobilidade</h2><span class="spacer"></span><b>${n}/7</b><span class="small muted">&nbsp;esta semana</span></div>
+    <p class="small muted" style="margin:4px 0 8px">Objetivo: 7 dias. Conta um dia quando fazes aquecimento ou alongamentos no treino, ou a rotina de casa ao fim de semana.</p>
+    <div class="mob-dots">${dots}</div>
+    ${past}
+  </div>`;
+}
+
+// Teste de flexibilidade (1 vez por mês)
+const flexLast = () => (db.flex || []).slice(-1)[0];
+const flexDue = () => { const l = flexLast(); return !l || addDays(l.date, FLEX_TEST.everyDays) <= todayIso(); };
+function flexCard() {
+  const list = db.flex || [], due = flexDue(), first = list[0], last = flexLast();
+  const cmStr = (n) => `${n > 0 ? '+' : n < 0 ? '−' : ''}${kgStr(Math.abs(n))} cm`;
+  const hist = [...list].reverse().map((x) => `<div class="row small"><span class="muted">${fmtDate(x.date)}</span><span class="spacer"></span><b>${cmStr(x.cm)}</b><button class="btn btn-sm btn-ghost" data-action="flex-del" data-date="${x.date}" aria-label="Apagar">✕</button></div>`).join('');
+  return `<div class="card ${due ? 'flex-due' : ''}" id="flexibilidade">
+    <h2>${due ? '📏 Teste de flexibilidade do mês' : '📏 Flexibilidade'}</h2>
+    <p class="small"><b>${FLEX_TEST.name}.</b> ${FLEX_TEST.desc}</p>
+    ${due ? '' : `<p class="small muted">Próximo teste a ${fmtDate(addDays(last.date, FLEX_TEST.everyDays))}.</p>`}
+    ${first && last && list.length > 1 ? `<p class="small">Desde o 1.º teste: <b>${cmStr(Math.round((last.cm - first.cm) * 10) / 10)}</b></p>` : ''}
+    <div class="row">
+      <div class="inp" style="flex:1"><input type="text" inputmode="decimal" id="flex-cm" placeholder="ex. -12" aria-label="Distância em cm"><span class="unit">cm</span></div>
+      <button class="btn btn-primary" data-action="flex-add">Guardar</button>
+    </div>
+    ${hist}
+  </div>`;
 }
 
 function routineItem(kind, i, done, title, dose, desc, extra = '') {
@@ -1104,17 +1210,19 @@ function warmupCard(names, draft) {
     const m = MOBILITY.find((x) => x.name === n) || { name: n, dose: '', desc: '' };
     return routineItem('warmup', i, draft.warmup[i], m.name, m.dose, m.desc);
   }).join('');
-  return `<div class="card routine-card"><div class="row"><h2 style="margin:0">Aquecimento</h2><span class="spacer"></span><span class="tag">~5 min · sem pesos</span></div>${items}</div>`;
+  return `<div class="card routine-card"><div class="row"><h2 style="margin:0">Aquecimento</h2><span class="spacer"></span><span class="tag">~7 min · sem pesos</span></div>
+    <p class="small muted" style="margin:4px 0 6px">Coluna torácica, costas de cima, anca e os músculos de hoje.</p>${items}</div>`;
 }
 
 function stretchCard(names, draft) {
   if (!names.length) return '';
   const items = names.map((n, i) => {
     const x = STRETCHES.find((y) => y.name === n) || { name: n, side: false, desc: '' };
-    const btn = `<button class="btn btn-sm play" data-action="stretch-timer" data-i="${i}" data-side="${x.side ? 1 : 0}">▶ ${x.side ? '2×30 s' : '30 s'}</button>`;
-    return routineItem('stretch', i, draft.stretch[i], x.name, x.side ? '30 s por lado' : '30 s', x.desc, btn);
+    const btn = `<button class="btn btn-sm play" data-action="stretch-timer" data-i="${i}" data-side="${x.side ? 1 : 0}">▶ ${x.side ? `2×${STRETCH_SECS} s` : `${STRETCH_SECS} s`}</button>`;
+    return routineItem('stretch', i, draft.stretch[i], x.name, x.side ? '30–45 s por lado' : '30–45 s', x.desc, btn);
   }).join('');
-  return `<div class="card routine-card"><div class="row"><h2 style="margin:0">Alongamentos</h2><span class="spacer"></span><span class="tag">~5 min · estáticos</span></div>${items}</div>`;
+  return `<div class="card routine-card"><div class="row"><h2 style="margin:0">Alongamentos</h2><span class="spacer"></span><span class="tag">~7 min · estáticos</span></div>
+    <p class="small muted" style="margin:4px 0 6px">Sempre posteriores e flexores da anca${TRUNK_DAYS.includes(ui.dow) ? ', peito e ombros' : ''}. Respira fundo e não forces até doer.</p>${items}</div>`;
 }
 
 function cardioCard(draft) {
@@ -1158,7 +1266,7 @@ function exerciseCard(slot, entry) {
     return `<div class="set ${s.done ? 'done' : ''}" data-slot="${slot.id}" data-set="${j}">
       <span class="n">${j + 1}</span>
       <div class="inp"><input type="text" inputmode="decimal" data-field="w" value="${esc(s.w)}" placeholder="${ls ? kgStr(ls.w) : '0'}" aria-label="Peso série ${j + 1}"><span>kg</span></div>
-      <div class="inp"><input type="text" inputmode="numeric" data-field="r" value="${esc(s.r)}" placeholder="${ls ? ls.r : slot.repMax}" aria-label="Repetições série ${j + 1}"><span>reps</span></div>
+      <div class="inp"><input type="text" inputmode="numeric" data-field="r" value="${esc(s.r)}" placeholder="${ls ? ls.r : slot.repMax}" aria-label="Repetições série ${j + 1}"><span>${repUnit(slot.name)}</span></div>
       <button class="check" data-action="toggle-set" aria-label="Marcar série ${j + 1} como feita">✓</button>
       <div class="rir-row"><span>RIR</span>${RIR_VALUES.map((v) => `<button class="rir-b ${s.rir === v ? 'on' : ''}" data-action="rir" data-v="${v}">${rirStr(v)}</button>`).join('')}</div>
       ${ls ? `<div class="last">Última vez: ${fmtKg(ls.w)} kg × ${ls.r}${hasRir(ls.rir) ? ` · RIR ${rirStr(ls.rir)}` : ''}</div>` : ''}
@@ -1171,7 +1279,7 @@ function exerciseCard(slot, entry) {
       <div class="ex-info">
         <div class="badges"><span class="role ${ROLES[slot.role].cls}">${ROLES[slot.role].label}</span><span class="tag tag-rir">RIR ${tgt.rir}</span>${entry.drops ? '<span class="tag tag-drop">Dropset</span>' : ''}${ex.equip ? `<span class="tag">${ex.equip}</span>` : ''}</div>
         <h3>${esc(slot.name)}</h3>
-        <p class="ex-meta">${slot.sets} × ${slot.repMin}–${slot.repMax} reps · descanso ${fmtSec(rest)}${last ? '' : ' · primeira vez'}${entry.drops ? '<br>Última série + dropset' : slot.role === 'volume' ? '<br>Última série perto da falha' : ''}</p>
+        <p class="ex-meta">${slot.sets} × ${slot.repMin}–${slot.repMax} ${repUnit(slot.name)} · descanso ${fmtSec(rest)}${last ? '' : ' · primeira vez'}${entry.drops ? '<br>Última série + dropset' : slot.role === 'volume' ? '<br>Última série perto da falha' : ''}</p>
       </div>
     </div>
     ${tempoBlock(slot.name, slot.role)}
@@ -1227,7 +1335,7 @@ function renderProgresso() {
   setHeader('Progresso', `${db.sessions.length} treinos registados`);
   const view = $('#view-progresso');
   if (!db.sessions.length) {
-    view.innerHTML = `${bodyweightCard()}<div class="card rest-box"><div class="big">📈</div><h2>Ainda sem treinos</h2><p class="muted">Termina o primeiro treino e o teu progresso aparece aqui.</p></div>`;
+    view.innerHTML = `${mobilityCard()}${flexCard()}${bodyweightCard()}<div class="card rest-box"><div class="big">📈</div><h2>Ainda sem treinos</h2><p class="muted">Termina o primeiro treino e o teu progresso aparece aqui.</p></div>`;
     return;
   }
   const names = [...new Set(db.sessions.flatMap((s) => s.entries.map((e) => e.exercise)))].sort((a, b) => a.localeCompare(b));
@@ -1255,6 +1363,9 @@ function renderProgresso() {
         <div class="stat"><b>${totalSets}</b><span>séries</span></div>
       </div>
     </div>
+    ${flexDue() ? flexCard() : ''}
+    ${mobilityCard()}
+    ${flexDue() ? '' : flexCard()}
     ${bodyweightCard()}
     <div class="card">
       <label class="field">Exercício
@@ -1698,6 +1809,28 @@ main.addEventListener('click', (ev) => {
     row.querySelectorAll('.rir-b').forEach((b) => b.classList.toggle('on', Number(b.dataset.v) === s.rir));
     save();
   }
+  if (a === 'home-tick') {
+    const st = homeState(el.dataset.iso), i = Number(el.dataset.i);
+    st.done[i] = !st.done[i]; save(); render();
+    return;
+  }
+  if (a === 'home-timer') {
+    unlockAudio();
+    const iso2 = el.dataset.iso, i = Number(el.dataset.i), side = el.dataset.side === '1';
+    startTimer(Number(el.dataset.secs), side ? 'Mobilidade · lado 1' : 'Mobilidade', {
+      mid: side, onDone: () => { homeState(iso2).done[i] = true; save(); if (ui.tab === 'treino') render(); },
+    });
+    return;
+  }
+  if (a === 'flex-add') {
+    const cm = num($('#flex-cm').value.replace('−', '-'));
+    if (cm === null || Math.abs(cm) > 60) { toast('Escreve a distância em cm (ex. -12 ou 5)'); return; }
+    db.flex = (db.flex || []).filter((x) => x.date !== todayIso());
+    db.flex.push({ date: todayIso(), cm }); db.flex.sort((x, y) => x.date.localeCompare(y.date));
+    save(); render(); toast('Teste guardado 📏');
+    return;
+  }
+  if (a === 'flex-del') { db.flex = (db.flex || []).filter((x) => x.date !== el.dataset.date); save(); render(); return; }
   if (a === 'tick') {
     const d = getDraft(iso, ui.dow), k = el.dataset.kind, i = Number(el.dataset.i);
     d[k][i] = !d[k][i];
@@ -1708,7 +1841,7 @@ main.addEventListener('click', (ev) => {
     unlockAudio();
     const i = Number(el.dataset.i), side = el.dataset.side === '1';
     const item = el.closest('.routine');
-    startTimer(side ? 60 : 30, side ? 'Alongamento · lado 1' : 'Alongamento', {
+    startTimer(side ? STRETCH_SECS * 2 : STRETCH_SECS, side ? 'Alongamento · lado 1' : 'Alongamento', {
       mid: side,
       onDone: () => { const d = getDraft(todayIso(), ui.dow); d.stretch[i] = true; item.classList.add('done'); save(); },
     });

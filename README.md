@@ -38,7 +38,7 @@ Os dados ficam no `localStorage` com a chave `planoTreino.v2`. Na primeira abert
 ## Publicar uma versão nova
 
 1. Altera os ficheiros.
-2. Sobe a versão em `sw.js` (`treino-v11` → `treino-v12`).
+2. Sobe a versão em `sw.js` (`treino-v12` → `treino-v13`).
 3. Faz commit e push para `main`. O GitHub Pages publica em 1–2 minutos.
 4. No iPhone, abre a app duas vezes (a 1.ª descarrega a versão nova, a 2.ª mostra-a).
 

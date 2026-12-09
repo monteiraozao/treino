@@ -318,3 +318,12 @@ details.tempo[open] > summary::after { transform: none; content: "✕"; font-siz
 .vol-fill.warn { background: var(--warn); }
 .vol-n { text-align: right; font-variant-numeric: tabular-nums; font-weight: 600; }
 .vol-n.warn { color: var(--warn); }
+
+/* Mobilidade (Progresso) */
+.mob-dots { display: flex; gap: 6px; justify-content: space-between; margin: 4px 0 10px; }
+.mob-dot { width: 36px; height: 36px; border-radius: 50%; display: grid; place-items: center; font-size: 13px; font-weight: 600; background: var(--card-2); color: var(--muted); }
+.mob-dot.on { background: var(--ok); color: #fff; }
+.mob-dot.today { box-shadow: 0 0 0 2px var(--laca); }
+.mob-row { display: grid; grid-template-columns: 64px 1fr 34px; gap: 10px; align-items: center; padding: 3px 0; }
+.flex-due { border: 2px solid var(--sakura); }
+.routine-txt .tag { font-size: 11px; padding: 1px 7px; }

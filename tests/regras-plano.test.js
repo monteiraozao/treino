@@ -67,6 +67,7 @@ function checkPlans(n) {
       if (sq.filter(legHeavy).length > 1) bad('2 variações de agachamento');
       if (hi.filter(legHeavy).length > 1) bad('2 variações de peso morto');
       if (sq.length && hi.length) bad('agachamento e peso morto no mesmo dia');
+      if ((dow === 2 || dow === 5) && !day.some((s) => L[s.name].groups.includes('core_stab'))) bad('dia de pernas sem core de estabilidade');
       if (dow === 2) { if (!HINGE.has(names[0])) bad('principal de terça não é peso morto'); if (sq.length) bad('agachamento/leg press na terça'); mains[2][names[0]] = (mains[2][names[0]] || 0) + 1; }
       if (dow === 5) { if (!SQUAT.has(names[0])) bad('principal de sexta não é agachamento'); if (hi.length) bad('peso morto na sexta'); mains[5][names[0]] = (mains[5][names[0]] || 0) + 1; }
       // Ordem: compostos pesados → compostos → isolamentos grandes → pequenos → lombar → core
@@ -168,7 +169,7 @@ function checkPlans(n) {
       return { version: stored.version, rules: p.rules, problems: planProblems(p), tue: p.days[2].map((s) => s.name), fri: p.days[5].map((s) => s.name),
         sessions: stored.sessions.length, weights: stored.exercises };
     });
-    const migOk = m.version >= 3 && m.rules >= 5 && !Object.keys(m.problems).length && m.sessions === 1
+    const migOk = m.version >= 3 && m.rules >= 6 && !Object.keys(m.problems).length && m.sessions === 1
       && m.weights['Smith Machine Squat'].next === 62.5 && m.weights['Romanian Deadlift'].next === 80;
     console.log(`\nDados antigos (v2) → abertos: formato v${m.version}, regras v${m.rules}, problemas: ${Object.keys(m.problems).length}`);
     console.log('  Terça nova:', m.tue.join(' | '));

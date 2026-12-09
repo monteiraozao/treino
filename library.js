@@ -137,6 +137,8 @@ const LIBRARY = [
   {"name": "Cable Reverse Crunch", "groups": ["abs"], "equip": "Polia", "type": "Isolamento", "muscles": ["abs"], "sec": [], "img": "Cable_Reverse_Crunch", "words": "contrair"},
   {"name": "Decline Crunch", "groups": ["abs"], "equip": "Peso corporal", "type": "Isolamento", "muscles": ["abs"], "sec": [], "img": "Decline_Crunch", "words": "contrair"},
   {"name": "Ab Rollout (joelhos)", "groups": ["abs"], "equip": "Barra", "type": "Composto", "muscles": ["abs"], "sec": ["lowerback", "shoulders"], "img": "Barbell_Ab_Rollout_-_On_Knees", "tempo": "Ab Rollout (joelhos)"},
+  {"name": "Dead Bug", "groups": ["core_stab"], "equip": "Peso corporal", "type": "Isolamento", "muscles": ["abs"], "sec": [], "img": "Dead_Bug", "tempo": "Dead Bug"},
+  {"name": "Prancha", "groups": ["core_stab"], "equip": "Peso corporal", "type": "Isolamento", "muscles": ["abs"], "sec": ["obliques"], "img": "Plank", "hold": true, "tempo": "Prancha"},
   {"name": "Cable Twist", "groups": ["obliques"], "equip": "Polia", "type": "Composto", "muscles": ["obliques"], "sec": ["abs"], "img": "Cable_Russian_Twists", "words": "contrair"},
   {"name": "Pallof Press", "groups": ["obliques"], "equip": "Polia", "type": "Isolamento", "muscles": ["obliques"], "sec": ["abs"], "img": "Pallof_Press", "tempo": "Pallof Press"},
   {"name": "Cable Wood Chop", "groups": ["obliques"], "equip": "Polia", "type": "Composto", "muscles": ["obliques"], "sec": ["abs"], "img": "Standing_Cable_Wood_Chop", "words": "contrair"},
