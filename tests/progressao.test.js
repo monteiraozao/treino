@@ -1,6 +1,6 @@
 // Teste da progressão: dropsets só a partir da 2.ª vez, séries de aproximação,
 // séries de aquecimento (perguntar e não contar), fadiga/ordem dos exercícios
-// e peso corporal (cinto de lastro ou descida lenta).
+// e peso corporal (caneleiras, depois descida lenta/pausa).
 // Corre com:  node tests/progressao.test.js   (precisa do Playwright)
 const path = require('path');
 const { chromium } = require('playwright');
@@ -14,7 +14,7 @@ const check = (cond, msg) => { console.log(`${cond ? '✓' : '✗'} ${msg}`); if
   try {
     const page = await browser.newPage();
     const errors = []; page.on('pageerror', (e) => errors.push(e.message));
-    const dialogs = []; page.on('dialog', (d) => { dialogs.push(d.message()); d.accept(); });
+    const dialogs = []; page.on('dialog', (d) => { dialogs.push(d.message()); d.type() === 'prompt' ? d.accept('2,5') : d.accept(); });
     await page.goto(APP);
 
     const r = await page.evaluate(() => {
@@ -76,19 +76,21 @@ const check = (cond, msg) => { console.log(`${cond ? '✓' : '✗'} ${msg}`); if
       out.warmEntry = { sets: ses.entries[0].sets.map((s) => s.w), warm: (ses.entries[0].warm || []).map((s) => s.w), best: bestOf('Bench Press').w, next: db.exercises['Bench Press'].next };
 
       // --- 5. Peso corporal: máximo do intervalo em todas as séries ---
-      const bw = (belt) => {
-        db.sessions = []; db.exercises = {}; db.drafts = {}; db.settings.belt = belt;
+      const bw = (ankle, w) => {
+        db.sessions = []; db.exercises = {}; db.drafts = {}; db.settings.ankleKg = ankle;
         plan.days[4] = [S('Pull-up', 'forca', 3, 5, 8)];
         const dd = getDraft(iso, 4);
-        dd.entries[0].sets.forEach((s) => Object.assign(s, { w: '0', r: '9', rir: 1, done: true }));
+        dd.entries[0].sets.forEach((s) => Object.assign(s, { w: String(w), r: '9', rir: 1, done: true }));
         const maxed = bodyweightMaxed(dd);
         finishWorkout(dd);
         const x = db.exercises['Pull-up'];
         return { maxed, next: x.next, slow: !!x.slow, hint: x.hint && x.hint.text };
       };
-      out.bwNoBelt = bw(false);
-      out.bwBelt = bw(true);
-      out.bwUnknown = bw(null);
+      out.bw0 = bw(2.5, 0);     // sem caneleiras → 1 caneleira
+      out.bw1 = bw(2.5, 2.5);   // com 1 → as 2
+      out.bw2 = bw(2.5, 5);     // com as 2 → já não dá mais peso
+      out.bwNone = bw(0, 0);    // não tem caneleiras
+      out.bwUnknown = bw(null, 0);
       save();
       return out;
     });
@@ -117,9 +119,11 @@ const check = (cond, msg) => { console.log(`${cond ? '✓' : '✗'} ${msg}`); if
     check(r.warmEntry.sets.join() === '50,50,50' && r.warmEntry.warm.join() === '30' && r.warmEntry.best === 50,
       `aquecimento confirmado não conta: séries ${r.warmEntry.sets.join('/')} · à parte ${r.warmEntry.warm.join('/')} · melhor ${r.warmEntry.best} kg`);
     // 5. Peso corporal
-    check(r.bwNoBelt.maxed && r.bwNoBelt.slow && r.bwNoBelt.next === 0 && /4 s/.test(r.bwNoBelt.hint), 'pull-ups no máximo, sem cinto: descida lenta de 4 s');
-    check(r.bwBelt.next === 2.5 && /2,5 kg/.test(r.bwBelt.hint), 'pull-ups no máximo, com cinto: +2,5 kg de lastro');
-    check(/2,5 kg/.test(r.bwUnknown.hint) && /4 s/.test(r.bwUnknown.hint), 'sem resposta sobre o cinto: sugere as duas opções');
+    check(r.bw0.maxed && r.bw0.next === 2.5 && /1 caneleira/.test(r.bw0.hint) && !r.bw0.slow, `pull-ups no máximo sem peso: 1 caneleira (+${r.bw0.next} kg)`);
+    check(r.bw1.next === 5 && /2 caneleiras/.test(r.bw1.hint), `com 1 caneleira: as 2 (+${r.bw1.next} kg)`);
+    check(r.bw2.next === 5 && r.bw2.slow && /4 s/.test(r.bw2.hint) && /pausa/.test(r.bw2.hint), 'com as 2 caneleiras: descida de 4 s ou pausa em cima');
+    check(r.bwNone.next === 0 && r.bwNone.slow, 'sem caneleiras: descida lenta logo');
+    check(/caneleiras/.test(r.bwUnknown.hint) && /4 s/.test(r.bwUnknown.hint), 'peso das caneleiras ainda por saber: sugere as duas opções');
 
     // --- 6. No ecrã: aproximação só no 1.º exercício de força; perguntas ao terminar ---
     const ui1 = await page.evaluate(() => {
@@ -127,7 +131,7 @@ const check = (cond, msg) => { console.log(`${cond ? '✓' : '✗'} ${msg}`); if
       const S = (name, role, sets, repMin, repMax) => ({ id: uid(), name, role, sets, repMin, repMax });
       plan.days[4] = [S('Pull-up', 'forca', 4, 5, 8), S('Barbell Row', 'forca', 4, 5, 8), S('Lever Seated Row', 'hiper', 3, 8, 12),
         S('Straight-Arm Pulldown', 'hiper', 3, 10, 15)];
-      db.sessions = []; db.exercises = {}; db.drafts = {}; db.settings.belt = null;
+      db.sessions = []; db.exercises = {}; db.drafts = {}; db.settings.ankleKg = null;
       save();
       ui.tab = 'treino'; ui.dow = 4; render();
       const d = getDraft(iso, 4);
@@ -140,9 +144,9 @@ const check = (cond, msg) => { console.log(`${cond ? '✓' : '✗'} ${msg}`); if
     check(ui1.ramps[0] && ui1.ramps.slice(1).every((x) => !x), `séries de aproximação só antes do 1.º exercício de força (${ui1.ramps.map((x) => (x ? 'sim' : 'não')).join(', ')})`);
     await page.click('[data-action="finish"]');
     await page.waitForTimeout(300);
-    const after = await page.evaluate(() => ({ belt: db.settings.belt, row: db.sessions[0].entries.find((e) => e.exercise === 'Lever Seated Row') }));
+    const after = await page.evaluate(() => ({ ankle: db.settings.ankleKg, pull: db.exercises['Pull-up'], row: db.sessions[0].entries.find((e) => e.exercise === 'Lever Seated Row') }));
     check(dialogs.some((m) => /aquecimento/.test(m)) && after.row.sets.length === 2 && after.row.warm.length === 1, 'ao terminar pergunta pelo aquecimento e, se sim, não conta');
-    check(dialogs.some((m) => /cinto de lastro/.test(m)) && after.belt === true, 'pergunta uma vez pelo cinto de lastro e guarda a resposta');
+    check(dialogs.filter((m) => /caneleira/.test(m)).length === 1 && after.ankle === 2.5 && after.pull.next === 2.5, `pergunta uma vez o peso de cada caneleira, guarda (${after.ankle} kg) e sugere +${after.pull.next} kg`);
     await page.screenshot({ path: path.resolve(__dirname, 'progressao.png'), fullPage: false });
     if (errors.length) { console.log('Erros na página:', errors); ok = false; }
   } finally {

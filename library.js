@@ -1,7 +1,8 @@
 // Biblioteca de exercícios (gerada a partir da free-exercise-db, domínio público).
 // groups = em que "vagas" do plano o exercício pode entrar.
 // NUNCA incluir hip thrust / glute bridge nem walking lunges (o gerador também os bloqueia).
-// Sem dobradiça com carga (peso morto, RDL, stiff, good morning) nem leg press: dor na lombar.
+// Sem dobradiça da anca com carga (peso morto, RDL, stiff, good morning): dor na lombar com o RDL.
+// Sem leg press (pedido à parte). As remadas com barra (bent-over, Pendlay, Yates, T-bar) estão permitidas.
 // Sem máquinas especiais pouco comuns: reverse hyperextension, GHD (glute ham raise),
 // belt squat, sled/trenó, pendulum squat, T-bar com apoio de peito…
 // (se um plano antigo ainda tiver um destes, é trocado sozinho — ver RETIRED no app.js).
@@ -58,10 +59,12 @@ const LIBRARY = [
   {"name": "Underhand Lat Pulldown", "groups": ["vpull_heavy", "vpull"], "equip": "Polia", "type": "Composto", "muscles": ["lats"], "sec": ["biceps", "upperback", "shoulders"], "img": "Underhand_Cable_Pulldowns", "words": "puxar"},
   {"name": "One-Arm Lat Pulldown", "groups": ["vpull"], "equip": "Polia", "type": "Composto", "muscles": ["lats"], "sec": ["biceps", "upperback"], "img": "One_Arm_Lat_Pulldown", "words": "puxar"},
   {"name": "Lever High Row", "groups": ["vpull_heavy", "vpull", "row"], "equip": "Máquina", "type": "Composto", "muscles": ["upperback"], "sec": ["lats"], "img": "Leverage_High_Row", "words": "puxar"},
-  {"name": "Barbell Row", "groups": ["row_heavy", "row"], "equip": "Barra", "type": "Composto", "muscles": ["upperback"], "sec": ["biceps", "lats", "shoulders"], "img": "Bent_Over_Barbell_Row"},
-  {"name": "Reverse-Grip Barbell Row", "groups": ["row_heavy", "row"], "equip": "Barra", "type": "Composto", "muscles": ["upperback"], "sec": ["biceps", "lats", "shoulders"], "img": "Reverse_Grip_Bent-Over_Rows"},
-  {"name": "T-Bar Row", "groups": ["row_heavy", "row"], "equip": "Barra", "type": "Composto", "muscles": ["upperback"], "sec": ["biceps", "lats"], "img": "T-Bar_Row_with_Handle"},
-  {"name": "Smith Bent-Over Row", "groups": ["row_heavy", "row"], "equip": "Smith", "type": "Composto", "muscles": ["upperback"], "sec": ["biceps", "lats", "shoulders"], "img": "Smith_Machine_Bent_Over_Row"},
+  {"name": "Barbell Row", "groups": ["row_heavy", "row", "row_hyp"], "equip": "Barra", "type": "Composto", "muscles": ["upperback"], "sec": ["biceps", "lats", "shoulders"], "img": "Bent_Over_Barbell_Row"},
+  {"name": "Reverse-Grip Barbell Row", "groups": ["row_heavy", "row", "row_hyp"], "equip": "Barra", "type": "Composto", "muscles": ["upperback"], "sec": ["biceps", "lats", "shoulders"], "img": "Reverse_Grip_Bent-Over_Rows"},
+  {"name": "T-Bar Row", "groups": ["row_heavy", "row", "row_hyp"], "equip": "Barra", "type": "Composto", "muscles": ["upperback"], "sec": ["biceps", "lats"], "img": "T-Bar_Row_with_Handle"},
+  {"name": "Pendlay Row", "groups": ["row_heavy", "row", "row_hyp"], "equip": "Barra", "type": "Composto", "muscles": ["upperback"], "sec": ["biceps", "lats", "shoulders"], "img": "Bent_Over_Barbell_Row"},
+  {"name": "Yates Row", "groups": ["row_heavy", "row", "row_hyp"], "equip": "Barra", "type": "Composto", "muscles": ["upperback"], "sec": ["biceps", "lats"], "img": "Reverse_Grip_Bent-Over_Rows"},
+  {"name": "Smith Bent-Over Row", "groups": ["row_heavy", "row", "row_hyp"], "equip": "Smith", "type": "Composto", "muscles": ["upperback"], "sec": ["biceps", "lats", "shoulders"], "img": "Smith_Machine_Bent_Over_Row"},
   {"name": "Lever Seated Row", "groups": ["row", "row_hyp"], "equip": "Máquina", "type": "Composto", "muscles": ["lats"], "sec": ["biceps", "upperback"], "img": "Leverage_Iso_Row", "words": "puxar"},
   {"name": "Cable Seated Row", "groups": ["row", "row_hyp"], "equip": "Polia", "type": "Composto", "muscles": ["upperback"], "sec": ["biceps", "lats", "shoulders"], "img": "Seated_Cable_Rows", "words": "puxar"},
   {"name": "Straight Back Seated Row", "groups": ["row", "row_hyp"], "equip": "Polia", "type": "Composto", "muscles": ["lats"], "sec": ["upperback", "traps"], "img": "Elevated_Cable_Rows", "words": "puxar"},

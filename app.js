@@ -54,8 +54,8 @@ const TEMPLATES = {
   // Séries: hipertrofia e força no mínimo 3; 2 séries só em exercícios de
   // volume no fim do treino (no máximo 2 desses por treino).
   1: [ // Upper — 18 séries. 1 pressão de força + 1 puxada VERTICAL de força,
-       // depois 1 remada composta de hipertrofia (apoiada/sentada, sem carga
-       // na lombar) e 3 isolamentos (peito, bíceps, tríceps).
+       // depois 1 remada composta de hipertrofia (barra, T-bar, sentada ou apoiada)
+       // e 3 isolamentos (peito, bíceps, tríceps).
     T('forca', ['press_heavy'], 4, [5, 8]),
     T('forca', ['vpull_heavy'], 4, [5, 8]),
     T('hiper', ['row_hyp'], 3, [8, 12]),
@@ -236,7 +236,7 @@ function freshDb() {
       smithWeight: 15,
       rest: { forca: 150, hiper: 90, volume: 60 },
       sound: true,
-      belt: null,  // tem cinto de lastro? null = ainda não perguntado
+      ankleKg: null, // peso de CADA caneleira (kg) para pull-ups/dips; null = ainda não perguntado, 0 = não tem
     },
     plans: {},     // { 0: {n, start, days:{1:[slots],...}}, 1: ... }
     exercises: {}, // estado por exercício: { next, below, hint }
@@ -299,6 +299,14 @@ function save() {
   catch (e) { toast('⚠️ Não foi possível guardar'); }
 }
 let db = load();
+// O utilizador voltou a incluir as remadas com barra (só a dobradiça com carga lhe dói):
+// tira-as dos excluídos uma vez, se tiverem sido excluídas na app.
+if (!db.rowsBack) {
+  const back = (n) => /row/i.test(n) && /barbell|t-bar|pendlay|yates|smith/i.test(n);
+  db.excluded = (db.excluded || []).filter((n) => !back(n));
+  for (const n of Object.keys(db.excludedWhy || {})) if (back(n)) delete db.excludedWhy[n];
+  db.rowsBack = true;
+}
 
 // ---------------------------------------------------------------------
 // 2. Semanas e planos
@@ -342,12 +350,13 @@ function movePattern(ex) {
   return null;
 }
 // É um composto pesado? Pernas: qualquer agachamento/peso morto com carga
-// (barra, Smith, máquina, halteres). Tronco: barra/Smith ou vaga de força.
+// (barra, Smith, máquina, halteres). Tronco: só as vagas de força (uma remada
+// com barra de hipertrofia, 8–12 reps, não conta como composto pesado).
 function heavyPattern(slot) {
   const ex = LIB[slot.name], p = movePattern(ex);
   if (!p) return null;
   if (LEG_PATTERNS.includes(p)) return ['Peso corporal', 'Polia'].includes(ex.equip) ? null : p;
-  return slot.role === 'forca' || ['Barra', 'Smith'].includes(ex.equip) ? p : null;
+  return slot.role === 'forca' ? p : null;
 }
 // Devolve a lista de regras que o dia não cumpre (vazia = dia válido)
 function dayProblems(dow, slots) {
@@ -393,7 +402,7 @@ function dayProblems(dow, slots) {
 //   Pull (quinta): máx. 2 puxadas/remadas compostas; ≥1 deltoide
 //     posterior; máx. 2 exercícios de bíceps.
 //   Upper (segunda): 1.º uma pressão de força, 2.º uma puxada VERTICAL de
-//     força, 3.º uma remada composta de hipertrofia (apoiada/sentada), depois
+//     força, 3.º uma remada composta de hipertrofia (barra, T-bar, sentada…), depois
 //     2–3 isolamentos (peito/ombro/braços); empurrar ≈ puxar.
 //   Séries: hipertrofia/força ≥3; 2 séries só em volume no fim (máx. 2).
 //   Peito: se a pressão principal é inclinada, o isolamento é plano ou de
@@ -514,7 +523,7 @@ function balanceProblems(dow, slots) {
   if (dow === 1) {
     if (!exs[0] || !isPressComp(exs[0]) || slots[0].role !== 'forca') errs.push('o 1.º exercício tem de ser uma pressão de força');
     if (!exs[1] || !isVertPull(exs[1]) || slots[1].role !== 'forca') errs.push('o 2.º exercício tem de ser uma puxada vertical de força');
-    if (!exs[2] || !isHypRow(exs[2]) || slots[2].role !== 'hiper') errs.push('o 3.º exercício tem de ser uma remada composta de hipertrofia (apoiada ou sentada)');
+    if (!exs[2] || !isHypRow(exs[2]) || slots[2].role !== 'hiper') errs.push('o 3.º exercício tem de ser uma remada composta de hipertrofia');
     const iso = exs.slice(3);
     if (iso.some((e) => isPressComp(e) || isPullComp(e))) errs.push('depois da remada só isolamentos');
     if (iso.length < 2 || iso.length > 3) errs.push('o Upper tem de acabar com 2–3 isolamentos');
@@ -1036,7 +1045,16 @@ function similarContext(name, prior) {
 }
 // Já foi feito com peso? (os dropsets só a partir da 2.ª vez, com os pesos calculados)
 const hasWeightHistory = (name) => { const l = lastPerformance(name); return !!l && l.sets.some((x) => (x.w || 0) > 0); };
-// Exercícios de peso corporal (pull-ups, dips): o peso registado é o lastro
+// Caneleiras: próximo passo de peso extra acima de w (1 caneleira, depois as 2).
+// undefined = ainda não sabemos o peso; null = já não dá para pôr mais.
+function ankleStepUp(w) {
+  const k = num(db.settings.ankleKg);
+  if (db.settings.ankleKg === null || db.settings.ankleKg === undefined || k === null) return undefined;
+  if (k <= 0) return null;
+  const n = [1, 2].find((x) => x * k > (w || 0) + 1e-9);
+  return n ? { n, kg: Math.round(n * k * 100) / 100 } : null;
+}
+// Exercícios de peso corporal (pull-ups, dips): o peso registado é o peso extra (caneleiras)
 const isBodyweight = (name) => { const e = LIB[name] || {}; return e.equip === 'Peso corporal' && e.tempo === 'corpo'; };
 
 // ---------------------------------------------------------------------
@@ -1189,22 +1207,23 @@ function finishWorkout(draft) {
     const fatigued = refPrior !== null && e.prior - refPrior >= CTX_GAP;
     const mus = (MUSCLE_PT[((LIB[e.exercise] || {}).muscles || [])[0]] || '').toLowerCase();
     const bwEx = isBodyweight(e.exercise);
-    if (allMax && bwEx && w === 0 && db.settings.belt !== true) {
-      // Peso corporal no máximo do intervalo: sem cinto, descida mais lenta (4 s)
-      st.next = 0; st.below = 0;
-      if (db.settings.belt === false) {
-        st.slow = true;
-        st.hint = { type: 'up', text: `Passaste as ${e.repMax} reps em todas as séries. Sem cinto de lastro: faz a descida em 4 s (conta 4 a descer) para ficar mais difícil.` };
-        changes.push(`↑ ${e.exercise}: descida lenta (4 s)`);
+    if (allMax && bwEx) {
+      // Pull-ups/dips no máximo do intervalo: caneleiras (1, depois 2) e, sem mais peso, descida lenta/pausa
+      st.below = 0;
+      const step = ankleStepUp(w);
+      if (step === undefined) {
+        st.next = w;
+        st.hint = { type: 'up', text: `Passaste as ${e.repMax} reps em todas as séries. Põe caneleiras (diz no separador Plano quanto pesa cada uma) ou faz a descida em 4 s.` };
+        changes.push(`↑ ${e.exercise}: caneleiras ou descida lenta`);
+      } else if (step) {
+        st.next = step.kg; st.slow = false;
+        st.hint = { type: 'up', text: `Passaste as ${e.repMax} reps em todas as séries. Põe ${step.n === 1 ? '1 caneleira' : 'as 2 caneleiras'}: ${fmtKg(step.kg)} kg de peso extra (regista-o no peso).` };
+        changes.push(`↑ ${e.exercise}: ${step.n === 1 ? '1 caneleira' : '2 caneleiras'} (+${fmtKg(step.kg)} kg)`);
       } else {
-        st.hint = { type: 'up', text: `Passaste as ${e.repMax} reps em todas as séries. Acrescenta 2,5 kg (cinto de lastro ou halter entre as pernas) ou, sem cinto, desce em 4 s.` };
-        changes.push(`↑ ${e.exercise}: +2,5 kg ou descida lenta`);
+        st.next = w; st.slow = true;
+        st.hint = { type: 'up', text: `Passaste as ${e.repMax} reps em todas as séries${w > 0 ? ` com ${fmtKg(w)} kg de caneleiras` : ''} e já não dá para pôr mais peso: faz a descida em 4 s ou uma pausa de 1–2 s em cima.` };
+        changes.push(`↑ ${e.exercise}: descida lenta (4 s) ou pausa em cima`);
       }
-    } else if (allMax && bwEx) {
-      // Com cinto (ou já com lastro): +2,5 kg
-      st.next = round05(w + 2.5); st.below = 0; st.slow = false;
-      st.hint = { type: 'up', text: `Passaste as ${e.repMax} reps em todas as séries. Acrescenta 2,5 kg (cinto de lastro ou halter entre as pernas): ${fmtKg(st.next)} kg de lastro.` };
-      changes.push(`↑ ${e.exercise}: +2,5 kg de lastro (${fmtKg(st.next)} kg)`);
     } else if (allMax) {
       const step = easy ? inc * 2 : inc;
       st.next = round05(w + step); st.below = 0;
@@ -1399,6 +1418,7 @@ function renderTreino() {
   const doneToday = db.sessions.find((s) => s.date === iso && s.dow === dow);
   if (doneToday && !db.drafts[draftKey(iso, dow)]) {
     view.innerHTML = `<div class="chips">${chips}</div>${summaryCard(doneToday)}
+      <button class="btn btn-primary btn-block" data-action="summary">📋 Resumo do dia</button>
       <button class="btn btn-block" data-action="redo">Registar este treino outra vez</button>`;
     return;
   }
@@ -1406,6 +1426,7 @@ function renderTreino() {
   const draft = getDraft(iso, dow);
   const plan = getPlan(planIndex(iso));
   view.innerHTML = `<div class="chips">${chips}</div>${todayCard}
+    <button class="btn btn-block sum-open" data-action="summary">📋 Resumo do dia</button>
     ${warmupCard(plan.warmup[dow] || [], draft)}
     ${slots.map((slot, i) => exerciseCard(slot, draft.entries[i], i === firstStrengthIndex(slots) ? draft : null)).join('')}
     ${stretchCard(plan.stretch[dow] || [], draft)}
@@ -1614,7 +1635,8 @@ function exerciseCard(slot, entry, rampDraft = null) {
     ${tempoBlock(slot.name, slot.role)}
     ${st.hint ? `<div class="hint hint-${st.hint.type}">${esc(st.hint.text)}</div>` : ''}
     ${entry.ctxNote ? `<div class="hint hint-ctx">${esc(entry.ctxNote)}</div>` : ''}
-    ${st.slow && isBodyweight(slot.name) && db.settings.belt !== true ? '<div class="hint hint-up">Descida lenta: 4 s a descer em todas as reps.</div>' : ''}
+    ${isBodyweight(slot.name) && num(entry.sets[0].w) > 0 ? `<div class="hint hint-ctx">Peso = peso extra das caneleiras (${fmtKg(num(entry.sets[0].w))} kg).</div>` : ''}
+    ${st.slow && isBodyweight(slot.name) ? '<div class="hint hint-up">Sem mais peso para pôr: descida em 4 s ou pausa de 1–2 s em cima em todas as reps.</div>' : ''}
     ${slot.drop && !entry.drops ? '<div class="drop-note">Dropset <b>a partir da 2.ª vez</b>: hoje ainda não há pesos teus para calcular os drops. Faz a última série normal.</div>' : ''}
     ${rampDraft ? rampBlock(slot, entry, rampDraft) : ''}
     ${rows}
@@ -1959,7 +1981,8 @@ function renderPlano() {
         <label class="field">Volume (s)<input type="number" inputmode="numeric" data-setting="rest.volume" value="${s.rest.volume}"></label>
       </div>
       <label class="checkline"><input type="checkbox" data-setting="sound" ${s.sound ? 'checked' : ''}> Som no fim do descanso</label>
-      <label class="checkline"><input type="checkbox" data-setting="belt" ${s.belt ? 'checked' : ''}> Tenho cinto de lastro (pull-ups/dips: +2,5 kg em vez de descida lenta)</label>
+      <label class="field">Caneleira, peso de cada uma (kg) · pull-ups e dips<input type="text" inputmode="decimal" data-setting="ankleKg" value="${s.ankleKg === null || s.ankleKg === undefined ? '' : kgStr(s.ankleKg)}" placeholder="ex. 2,5 (0 = não tenho)"></label>
+
     </div>
     <div class="card">
       <details class="lib"><summary><h2 style="margin:0">Biblioteca (${LIBRARY.filter(usable).length} exercícios)</h2></summary>
@@ -2058,6 +2081,83 @@ function plateBreakdown(total, bar) {
   for (const p of PLATES) while (side >= p - 1e-9) { out.push(p); side -= p; }
   return { out, rest: Math.round(side * 100) / 100 };
 }
+// =====================================================================
+// RESUMO DO DIA: ecrã compacto (cabe num print do iPhone) + texto simples
+// para copiar ou partilhar. Antes do treino: o plano com pesos sugeridos.
+// Depois de terminar: o que foi feito (peso × reps @RIR), recordes e notas.
+// =====================================================================
+const setStr = (x) => `${fmtKg(x.w)}×${x.r}${hasRir(x.rir) ? ` @${rirStr(x.rir)}` : ''}`;
+function daySummary(dow, iso = todayIso()) {
+  const plan = getPlan(planIndex(iso));
+  const head = { day: DIAS[dow], name: DAY_NAMES[dow], date: fmtDate(iso), plan: plan.n, week: weekInPlan(iso) };
+  const done = db.sessions.find((x) => x.date === iso && x.dow === dow);
+  if (done && !db.drafts[draftKey(iso, dow)]) {
+    const rows = done.entries.map((e) => ({
+      name: e.exercise,
+      text: e.sets.map(setStr).join(', ')
+        + (e.drops && e.drops.length ? ` ↘ ${e.drops.map((x) => `${fmtKg(x.w)}×${x.r}`).join(' → ')}` : '')
+        + (e.warm && e.warm.length ? ` (aquec. ${e.warm.map((x) => `${fmtKg(x.w)}×${x.r}`).join(', ')})` : ''),
+    }));
+    const notes = done.entries.filter((e) => (db.notes[e.exercise] || '').trim()).map((e) => ({ name: e.exercise, text: db.notes[e.exercise].trim() }));
+    return { ...head, done: true, rows, prs: done.prs || [], changes: done.changes || [], notes };
+  }
+  const slots = daySlots(dow, iso);
+  const draft = getDraft(iso, dow);
+  const rows = slots.map((slot, i) => {
+    const en = draft.entries[i] || { sets: [] };
+    const w = num((en.sets[0] || {}).w);
+    const bw = isBodyweight(slot.name);
+    const kg = bw ? (w > 0 ? `corpo +${fmtKg(w)} kg` : 'peso do corpo') : w ? `${fmtKg(w)} kg` : '1.ª vez';
+    return { name: slot.name, target: `${slot.sets}×${slot.repMin}–${slot.repMax}${repUnit(slot.name) === 's' ? ' s' : ''}`, kg, rir: `RIR ${ROLES[slot.role].rir}`, drop: !!en.drops };
+  });
+  return { ...head, done: false, rows };
+}
+function summaryText(sm) {
+  const lines = [`${sm.day} · ${sm.name} · ${sm.date} · Plano ${sm.plan}, semana ${sm.week}${sm.done ? ' · feito' : ' · plano'}`];
+  if (sm.done) {
+    sm.rows.forEach((r) => lines.push(`${r.name}: ${r.text}`));
+    if (sm.prs.length) lines.push(`Recordes: ${sm.prs.join('; ')}`);
+    if (sm.changes.length) lines.push(`Próxima vez: ${sm.changes.join('; ')}`);
+    sm.notes.forEach((n) => lines.push(`Nota ${n.name}: ${n.text.replace(/\s+/g, ' ')}`));
+  } else {
+    sm.rows.forEach((r) => lines.push(`${r.name}: ${r.target} · ${r.kg} · ${r.rir}${r.drop ? ' · dropset na última' : ''}`));
+  }
+  return lines.join('\n');
+}
+function openSummary(dow) {
+  const sm = daySummary(dow);
+  const rows = sm.done
+    ? sm.rows.map((r) => `<li><b>${esc(r.name)}</b><span>${esc(r.text)}</span></li>`).join('')
+    : sm.rows.map((r) => `<li><b>${esc(r.name)}</b><span>${esc(r.target)} · <strong>${esc(r.kg)}</strong> · ${esc(r.rir)}${r.drop ? ' · ↘ drop' : ''}</span></li>`).join('');
+  const extra = sm.done ? `
+      ${sm.prs.length ? `<div class="sum-sec">🏆 ${sm.prs.map(esc).join('<br>🏆 ')}</div>` : ''}
+      ${sm.changes.length ? `<div class="sum-sec">${sm.changes.map(esc).join('<br>')}</div>` : ''}
+      ${sm.notes.length ? `<div class="sum-sec">📝 ${sm.notes.map((n) => `<b>${esc(n.name)}:</b> ${esc(n.text)}`).join('<br>📝 ')}</div>` : ''}` : '';
+  $('#modal-body').innerHTML = `
+    <div class="summary">
+      <div class="row"><div><h2 style="margin:0">${esc(sm.day)} · ${esc(sm.name)}</h2>
+        <p class="small muted" style="margin:2px 0 0">${esc(sm.date)} · Plano ${sm.plan}, semana ${sm.week} · ${sm.done ? 'feito ✓' : 'plano de hoje'}</p></div>
+        <span class="spacer"></span><button class="btn btn-sm" data-close>Fechar</button></div>
+      <ol class="sum-list">${rows}</ol>
+      ${extra}
+      <div class="row sum-btns">
+        <button class="btn btn-primary" data-action="sum-copy">Copiar texto</button>
+        <button class="btn" data-action="sum-share">Partilhar</button>
+      </div>
+    </div>`;
+  $('#modal-body').dataset.text = summaryText(sm);
+  $('#modal').hidden = false;
+}
+async function copyText(text) {
+  try { await navigator.clipboard.writeText(text); return true; } catch (e) { /* tenta o método antigo */ }
+  const t = Object.assign(document.createElement('textarea'), { value: text });
+  t.setAttribute('readonly', ''); t.style.position = 'fixed'; t.style.opacity = '0';
+  document.body.appendChild(t); t.select(); t.setSelectionRange(0, text.length);
+  let ok = false; try { ok = document.execCommand('copy'); } catch (e) { ok = false; }
+  t.remove();
+  return ok;
+}
+
 function openPlates(name) {
   const ex = LIB[name] || {};
   const bar = ex.equip === 'Smith' ? num(db.settings.smithWeight) ?? 15 : num(db.settings.barWeight) ?? 20;
@@ -2082,7 +2182,17 @@ function openPlates(name) {
   };
   $('#pl-total').addEventListener('input', upd); $('#pl-bar').addEventListener('input', upd); upd();
 }
-$('#modal').addEventListener('click', (ev) => { if (ev.target.id === 'modal' || ev.target.closest('[data-close]')) $('#modal').hidden = true; });
+$('#modal').addEventListener('click', async (ev) => {
+  if (ev.target.id === 'modal' || ev.target.closest('[data-close]')) { $('#modal').hidden = true; return; }
+  const a = ev.target.closest('[data-action]'); if (!a) return;
+  const text = $('#modal-body').dataset.text || '';
+  if (a.dataset.action === 'sum-copy') toast((await copyText(text)) ? 'Resumo copiado 📋' : '⚠️ Não foi possível copiar');
+  if (a.dataset.action === 'sum-share') {
+    if (navigator.share) {
+      try { await navigator.share({ title: 'Resumo do treino', text }); } catch (e) { if (e.name !== 'AbortError') toast('⚠️ Não foi possível partilhar'); }
+    } else toast((await copyText(text)) ? 'Partilhar não está disponível aqui: resumo copiado 📋' : '⚠️ Não foi possível partilhar');
+  }
+});
 
 // =====================================================================
 // EVENTOS
@@ -2142,6 +2252,7 @@ main.addEventListener('click', (ev) => {
     save();
   }
 
+  if (a === 'summary') { openSummary(ui.dow); return; }
   if (a === 'ramp-tick') {
     const d = getDraft(iso, ui.dow), k = Number(el.dataset.k);
     d.ramp[k] = !d.ramp[k];
@@ -2258,9 +2369,11 @@ main.addEventListener('click', (ev) => {
       const yes = confirm(`${x.entry.exercise}, série ${x.j + 1}: ${fmtKg(num(x.set.w) ?? 0)} kg × ${num(x.set.r) ?? 0}${hasRir(x.set.rir) ? ` (RIR ${rirStr(x.set.rir)})` : ''}.\n${x.why[0].toUpperCase() + x.why.slice(1)}.\n\nFoi uma série de aquecimento? OK = sim, não conta no histórico nem na progressão.`);
       x.set[yes ? 'warm' : 'notWarm'] = true;
     }
-    // Pull-ups/dips no máximo: pergunta uma vez se tem cinto de lastro
-    if ((db.settings.belt === null || db.settings.belt === undefined) && bodyweightMaxed(draft)) {
-      db.settings.belt = confirm('Passaste o máximo de reps num exercício de peso corporal (pull-ups/dips).\n\nTens cinto de lastro (ou forma de prender um halter à cintura / entre as pernas)?\nOK = sim · Cancelar = não (passa a descida lenta de 4 s)\n\nPodes mudar isto no separador Plano.');
+    // Pull-ups/dips no máximo: pergunta uma vez quanto pesa cada caneleira
+    if ((db.settings.ankleKg === null || db.settings.ankleKg === undefined) && bodyweightMaxed(draft)) {
+      const v = prompt('Passaste o máximo de reps num exercício de peso corporal (pull-ups/dips).\n\nQuanto pesa CADA caneleira (kg)? Escreve 0 se não tiveres.\nPodes mudar isto no separador Plano.', '');
+      const kg = v === null ? null : num(v);
+      if (kg !== null && kg >= 0 && kg <= 20) db.settings.ankleKg = kg;
     }
     save();
     const session = finishWorkout(draft);
@@ -2355,7 +2468,7 @@ main.addEventListener('change', (ev) => {
     const k = el.dataset.setting;
     if (k === 'startDate') { if (el.value) db.settings.startDate = isoDate(mondayOf(parseDate(el.value))); db.drafts = {}; }
     else if (k === 'sound') db.settings.sound = el.checked;
-    else if (k === 'belt') db.settings.belt = el.checked;
+    else if (k === 'ankleKg') { const v = num(el.value); db.settings.ankleKg = v !== null && v >= 0 && v <= 20 ? v : null; }
     else if (k.startsWith('rest.')) db.settings.rest[k.slice(5)] = Math.max(10, parseInt(el.value, 10) || 60);
     else db.settings[k] = num(el.value) ?? db.settings[k];
     save(); render(); toast('Definições guardadas');

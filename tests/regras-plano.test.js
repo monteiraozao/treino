@@ -34,13 +34,14 @@ function checkPlans(n) {
     : e.groups.includes('shoulder_press') ? 'press ombros'
     : e.groups.some((g) => g === 'row_heavy' || g === 'row') ? 'remada'
     : e.groups.some((g) => g === 'vpull_heavy' || g === 'vpull') ? 'puxada' : null);
-  const trunkHeavy = (s) => { const e = L[s.name]; return e.type === 'Composto' && trunkPattern(e) && (s.role === 'forca' || ['Barra', 'Smith'].includes(e.equip)); };
+  const trunkHeavy = (s) => { const e = L[s.name]; return e.type === 'Composto' && trunkPattern(e) && s.role === 'forca'; }; // remada com barra de hipertrofia não é pesada
 
   const pressCompOf = (s) => L[s.name].type === 'Composto' && trunkPattern(L[s.name]);
   const fails = [];
   const mains = { 2: {}, 5: {} };
   let sample = null, sampleVol = null;
   const volStats = {};
+  const upperRows = {}, pullRows = {};
   const angles = { 'inclinado→plano': 0, 'plano→inclinado': 0 };
   for (let k = 0; k < n; k++) {
     const plan = generatePlan(1 + (k % 3)); // vários índices: varia o "plano anterior"
@@ -130,6 +131,7 @@ function checkPlans(n) {
         if (!day.some((s) => E(s).groups.includes('lateral'))) bad('Push sem ombro lateral');
       }
       if (dow === 4) {
+        for (const x of pullComp) if (/row/i.test(x.name)) pullRows[x.name] = (pullRows[x.name] || 0) + 1;
         if (pullComp.length > 2) bad('mais de 2 puxadas/remadas compostas no Pull');
         if (!day.some((s) => E(s).muscles[0] === 'rear')) bad('Pull sem deltoide posterior');
       }
@@ -138,7 +140,8 @@ function checkPlans(n) {
         if (!pressComp.includes(day[0]) || day[0].role !== 'forca') bad('Upper: 1.º não é pressão de força');
         if (!/pull-?up|chin-?up|pulldown/i.test(names[1]) || day[1].role !== 'forca') bad('Upper: 2.º não é puxada vertical de força');
         const r3 = day[2] && E(day[2]);
-        if (!r3 || !/row/i.test(r3.name) || r3.type !== 'Composto' || ['Barra', 'Smith'].includes(r3.equip) || day[2].role !== 'hiper') bad('Upper: 3.º não é remada composta de hipertrofia (apoiada/sentada)');
+        if (!r3 || !/row/i.test(r3.name) || r3.type !== 'Composto' || day[2].role !== 'hiper') bad('Upper: 3.º não é remada composta de hipertrofia');
+        upperRows[r3 ? r3.name : '?'] = (upperRows[r3 ? r3.name : '?'] || 0) + 1;
         if (pressComp.length !== 1 || pullComp.length !== 2) bad('Upper: compostos a mais');
         const iso = day.slice(3);
         if (iso.length < 2 || iso.length > 3 || iso.some((s) => E(s).type !== 'Isolamento' || !['chest', 'shoulders', 'biceps', 'triceps'].includes(E(s).muscles[0]))) bad('Upper: não acaba com 2–3 isolamentos de peito/ombro/braços');
@@ -181,7 +184,7 @@ function checkPlans(n) {
   const dropMin = { cableCurl: canDropset('Cable Curl', 'volume'), cableLat: canDropset('Cable Lateral Raise', 'volume'), lat: canDropset('Lateral Raise', 'volume'),
     barbell: canDropset('Barbell Curl', 'volume'), forca: canDropset('Lever Lying Leg Curl', 'forca') };
   db.minW = {}; db.exercises = {};
-  return { fails, mains, libExcluded, sample, sampleVol, volStats, dropMin, angles };
+  return { fails, mains, libExcluded, sample, sampleVol, volStats, dropMin, angles, upperRows, pullRows };
 }
 
 (async () => {
@@ -203,6 +206,9 @@ function checkPlans(n) {
     console.log(`Dropset possível? polia 2,5 kg: ${dm.cableLat ? 'sim' : 'não'} · polia 5 kg com mínimo 5 kg: ${dm.cableCurl ? 'sim' : 'não'} · halteres 2 kg: ${dm.lat ? 'sim' : 'não'} · barra: ${dm.barbell ? 'sim' : 'não'} · força: ${dm.forca ? 'sim' : 'não'} → ${dmOk ? 'certo' : 'ERRADO'}`);
     if (!dmOk) ok = false;
     console.log('Principal de sexta (agachamento):', JSON.stringify(r.mains[5]));
+    const barRows = (o) => Object.entries(o).filter(([n]) => /barbell|t-bar|pendlay|yates/i.test(n)).reduce((t, [, c]) => t + c, 0);
+    console.log(`Remadas com barra/T-bar: Upper ${barRows(r.upperRows)}× · Pull ${barRows(r.pullRows)}× em ${N} planos`);
+    if (!barRows(r.upperRows) || !barRows(r.pullRows)) { console.log('  ✗ remadas com barra não aparecem na segunda/quinta'); ok = false; }
     console.log('Ângulo do peito (pressão principal → isolamento):', JSON.stringify(r.angles));
     console.log('\nSéries por semana (mín.–máx. nos 200 planos; alvo 10–20, gémeos e core 6–20):');
     console.log('  ' + Object.entries(r.volStats).map(([g, x]) => `${g} ${x.min}–${x.max}`).join(' · '));
@@ -268,7 +274,7 @@ function checkPlans(n) {
       const dDay = [1, 2, 3, 4, 5].find((d) => plan.days[d].some((s) => s.drop));
       const dName = plan.days[dDay].find((s) => s.drop).name;
       const moved = disableDrop(dName);
-      const noDrop = { name: dName, moved: moved[0], off: !plan.days[dDay].find((s) => s.name === dName).drop, stillOne: plan.days[dDay].some((s) => s.drop),
+      const noDrop = { name: dName, moved: moved[0], off: !plan.days[dDay].find((s) => s.name === dName).drop, stillOne: plan.days[dDay].some((s) => s.drop) || !plan.days[dDay].some((s) => s.name !== dName && canDropset(s.name, s.role, true)), // ou não havia outro possível,
         never: Array.from({ length: 30 }, () => generatePlan(idx + 1)).every((p) => !Object.values(p.days).flat().some((s) => s.name === dName && s.drop)) };
       return { swap, noDrop, pain: { ok: r.ok, main, equip: LIB[main].equip, press: isPressComp(LIB[main]), load: jointLoad(LIB[main]), before: jointLoad(LIB[PAIN]), valid: planIsValid(plan),
         listed: (db.excludedWhy || {})[PAIN], barbellPress, counts } };
