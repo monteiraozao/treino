@@ -51,14 +51,17 @@ const T = (role, groups, sets, reps) => ({ role, groups, sets, reps });
 const TEMPLATES = {
   // Volume semanal: 10–20 séries por grupo (gémeos e core: mínimo 6, ver VOL_MIN_OF).
   // Gémeos e core SÓ nos dias de pernas. Sem dobradiça com carga nem leg press.
-  1: [ // Upper — 16 séries. 1 pressão + 1 puxada/remada como principais, depois
-       // isolamentos: empurrar (peito, tríceps) = puxar (posterior, bíceps)
+  // Séries: hipertrofia e força no mínimo 3; 2 séries só em exercícios de
+  // volume no fim do treino (no máximo 2 desses por treino).
+  1: [ // Upper — 18 séries. 1 pressão de força + 1 puxada VERTICAL de força,
+       // depois 1 remada composta de hipertrofia (apoiada/sentada, sem carga
+       // na lombar) e 3 isolamentos (peito, bíceps, tríceps).
     T('forca', ['press_heavy'], 4, [5, 8]),
-    T('forca', ['row_heavy', 'vpull_heavy'], 4, [5, 8]),
-    T('hiper', ['chest_iso'], 2, [10, 15]),
-    T('hiper', ['rear_delt'], 2, [10, 15]),
-    T('volume', ['biceps', 'biceps2'], 2, [12, 15]),
-    T('volume', ['triceps_iso'], 2, [12, 15]),
+    T('forca', ['vpull_heavy'], 4, [5, 8]),
+    T('hiper', ['row_hyp'], 3, [8, 12]),
+    T('hiper', ['chest_iso'], 3, [10, 15]),
+    T('volume', ['biceps'], 2, [10, 15]),
+    T('volume', ['triceps_iso'], 2, [10, 15]),
   ],
   2: [ // Lower (posteriores sem carga na lombar) — 18 séries.
        // Principal: leg curl pesado (deitado, sentado, de pé) ou cable pull-through.
@@ -69,20 +72,20 @@ const TEMPLATES = {
     T('volume', ['lowerback'], 2, [12, 15]), // 45° hyperextension só com peso do corpo, controlada
     T('volume', ['core_stab'], 2, [8, 12]),  // estabilidade da coluna: dead bug ou prancha
   ],
-  3: [ // Push — 16 séries. Máx. 2 pressões compostas; isolamento de peito,
+  3: [ // Push — 17 séries. Máx. 2 pressões compostas; isolamento de peito,
        // lateral e tríceps (2 isolamentos de 2 séries, ou 1 de 3)
     T('forca', ['press_heavy'], 4, [5, 8]),
     T('hiper', ['shoulder_press'], 3, [8, 12]),
     T('hiper', ['chest_iso'], 3, [10, 15]),
-    T('volume', ['lateral'], 2, [12, 15]),
+    T('volume', ['lateral'], 3, [12, 15]),
     T('volume', ['triceps_iso'], 2, [12, 15]),
     T('volume', ['triceps_iso'], 2, [12, 15]),
   ],
-  4: [ // Pull — 16 séries. Máx. 2 puxadas/remadas compostas; deltoide posterior; máx. 2 de bíceps
+  4: [ // Pull — 18 séries. Máx. 2 puxadas/remadas compostas; deltoide posterior; máx. 2 de bíceps
     T('forca', ['vpull_heavy'], 4, [5, 8]),
     T('hiper', ['row'], 3, [8, 12]),
-    T('hiper', ['lat_iso'], 2, [10, 15]),
-    T('volume', ['rear_delt'], 2, [12, 15]),
+    T('hiper', ['lat_iso'], 3, [10, 15]),
+    T('volume', ['rear_delt'], 3, [12, 15]),
     T('volume', ['biceps'], 3, [10, 12]),
     T('volume', ['biceps2'], 2, [12, 15]),
   ],
@@ -233,6 +236,7 @@ function freshDb() {
       smithWeight: 15,
       rest: { forca: 150, hiper: 90, volume: 60 },
       sound: true,
+      belt: null,  // tem cinto de lastro? null = ainda não perguntado
     },
     plans: {},     // { 0: {n, start, days:{1:[slots],...}}, 1: ... }
     exercises: {}, // estado por exercício: { next, below, hint }
@@ -320,7 +324,7 @@ const planNames = (plan) => (plan ? Object.values(plan.days).flat().map((s) => s
 //     movimento pesado 2 vezes (ex. 2 supinos pesados).
 // Se o plano gerado falhar, é gerado de novo.
 // ---------------------------------------------------------------------
-const RULES_VERSION = 7; // sobe quando as regras mudam: o plano atual é refeito
+const RULES_VERSION = 8; // sobe quando as regras mudam: o plano atual é refeito
 const LEG_PATTERNS = ['squat', 'hinge'];
 const PATTERN_PT = { squat: 'agachamento', hinge: 'peso morto', hpress: 'supino', vpress: 'press de ombros', row: 'remada', vpull: 'puxada' };
 const DAY_PATTERN = { 2: 'ham', 5: 'squat' }; // principal obrigatório: terça leg curl/pull-through, sexta agachamento
@@ -373,6 +377,7 @@ function dayProblems(dow, slots) {
   const dupFam = fams.find((f, j) => f && fams.indexOf(f) !== j);
   if (dupFam) errs.push(`2 variações do mesmo movimento (${slots.filter((s) => movementFamily(s.name) === dupFam).map((s) => s.name).join(' + ')})`);
   errs.push(...balanceProblems(dow, slots));
+  errs.push(...setsArmsChestProblems(dow, slots));
   const keys = slots.map(orderKey);
   const k = keys.findIndex((x, j) => j > 0 && x < keys[j - 1]);
   if (k > 0) errs.push(`ordem: ${slots[k].name} tem de vir antes de ${slots[k - 1].name}`);
@@ -387,8 +392,15 @@ function dayProblems(dow, slots) {
 //     ≥1 lateral de ombro; tríceps = 1 isolamento de ≤3 séries ou 2 de 2.
 //   Pull (quinta): máx. 2 puxadas/remadas compostas; ≥1 deltoide
 //     posterior; máx. 2 exercícios de bíceps.
-//   Upper (segunda): 1.º uma pressão composta, 2.º uma puxada/remada
-//     composta, o resto isolamentos; séries de empurrar ≈ séries de puxar.
+//   Upper (segunda): 1.º uma pressão de força, 2.º uma puxada VERTICAL de
+//     força, 3.º uma remada composta de hipertrofia (apoiada/sentada), depois
+//     2–3 isolamentos (peito/ombro/braços); empurrar ≈ puxar.
+//   Séries: hipertrofia/força ≥3; 2 séries só em volume no fim (máx. 2).
+//   Peito: se a pressão principal é inclinada, o isolamento é plano ou de
+//     cima para baixo (e vice-versa).
+//   Braços: o 1.º (ou único) exercício de bíceps/tríceps do dia trabalha o
+//     músculo todo; variantes parciais só como 2.º. Na semana: tríceps
+//     acima da cabeça + tríceps de empurrar para baixo/básico.
 //   Todos: 15–18 séries por treino.
 // ---------------------------------------------------------------------
 const MIN_SETS = 15, MAX_SETS = 18;
@@ -432,6 +444,50 @@ const isLateral = (e) => (e.groups || []).includes('lateral');
 const isRearDelt = (e) => (e.groups || []).includes('rear_delt');
 const isTricepsIso = (e) => e.type === 'Isolamento' && (e.muscles || [])[0] === 'triceps';
 const isBiceps = (e) => (e.muscles || [])[0] === 'biceps';
+const isVertPull = (e) => e.type === 'Composto' && (e.groups || []).includes('vpull_heavy') && !/row/i.test(e.name);
+const isHypRow = (e) => e.type === 'Composto' && (e.groups || []).includes('row_hyp');
+// BRAÇOS: variantes parciais (não trabalham o músculo todo) só como 2.º exercício
+const PARTIAL_ARM = /reverse-grip.*pushdown|kickback|hammer|reverse.*curl|concentration|zottman/i;
+const isArm = (e) => ['biceps', 'triceps'].includes((e.muscles || [])[0]) && e.type === 'Isolamento';
+const isPartialArm = (e) => isArm(e) && PARTIAL_ARM.test(e.name);
+const TRI_OVERHEAD = /overhead.*triceps|triceps.*overhead/i;          // cabeça longa (acima da cabeça)
+const TRI_PUSHDOWN = /pushdown|lying triceps|skull|dip/i;              // empurrar para baixo / básicos
+const isTriOverhead = (e) => (e.muscles || [])[0] === 'triceps' && TRI_OVERHEAD.test(e.name);
+const isTriPushdown = (e) => (e.muscles || [])[0] === 'triceps' && TRI_PUSHDOWN.test(e.name) && !isPartialArm(e);
+// ÂNGULO DO PEITO: inclinado vs plano/de cima para baixo (declinado, crossover)
+const chestAngle = (e) => (/incline|low-to-high/i.test(e.name) ? 'inclinado' : 'plano');
+// Regras de séries, peito e braços dentro de um dia
+function setsArmsChestProblems(dow, slots) {
+  const errs = [];
+  // Séries: hipertrofia e força ≥3; 2 séries só em volume, no fim; prefere menos exercícios de 3
+  slots.forEach((s, j) => {
+    if (!s.sets) return;
+    if (s.role !== 'volume' && s.sets < 3) errs.push(`${s.name}: ${ROLES[s.role] ? ROLES[s.role].label.toLowerCase() : s.role} com menos de 3 séries`);
+    if (s.sets < 2) errs.push(`${s.name}: menos de 2 séries`);
+    if (s.sets === 2 && slots.slice(j + 1).some((x) => x.role !== 'volume')) errs.push(`${s.name}: 2 séries só em exercícios de volume no fim`);
+  });
+  if (slots.filter((s) => s.sets === 2).length > 2) errs.push('demasiados exercícios de 2 séries (prefere 3 séries)');
+  // Peito: a pressão principal e o isolamento com ângulos diferentes
+  const exs = slots.map(exOf);
+  const mainChest = exs.find((e) => e.type === 'Composto' && (e.muscles || [])[0] === 'chest');
+  if (mainChest) for (const e of exs.filter(isChestIso)) {
+    if (chestAngle(e) === chestAngle(mainChest)) errs.push(`peito: ${mainChest.name} e ${e.name} são os dois ${chestAngle(e) === 'inclinado' ? 'inclinados' : 'planos/de cima para baixo'}`);
+  }
+  // Braços: o 1.º exercício de cada músculo trabalha o músculo todo
+  for (const m of ['biceps', 'triceps']) {
+    const first = exs.find((e) => isArm(e) && e.muscles[0] === m);
+    if (first && isPartialArm(first)) errs.push(`${first.name} é uma variante parcial: só pode ser o 2.º exercício de ${MUSCLE_PT[m].toLowerCase()}`);
+  }
+  return errs;
+}
+// Regras da semana: tríceps acima da cabeça + tríceps de empurrar para baixo/básico
+function weekRuleProblems(plan) {
+  const all = [1, 2, 3, 4, 5].flatMap((d) => (plan.days[d] || []).map(exOf));
+  const errs = [];
+  if (!all.some(isTriOverhead)) errs.push('falta tríceps acima da cabeça na semana (cabeça longa)');
+  if (!all.some(isTriPushdown)) errs.push('falta tríceps de empurrar para baixo (pushdown, skull crusher ou dips) na semana');
+  return errs;
+}
 const PUSH_MUSCLES = ['chest', 'shoulders', 'triceps'], PULL_MUSCLES = ['lats', 'upperback', 'rear', 'biceps'];
 function balanceProblems(dow, slots) {
   const errs = [];
@@ -456,9 +512,13 @@ function balanceProblems(dow, slots) {
     if (!count(isRearDelt)) errs.push('falta um exercício de deltoide posterior');
   }
   if (dow === 1) {
-    if (!exs[0] || !isPressComp(exs[0])) errs.push('o 1.º exercício tem de ser uma pressão composta');
-    if (!exs[1] || !isPullComp(exs[1])) errs.push('o 2.º exercício tem de ser uma puxada/remada composta');
-    if (exs.slice(2).some((e) => isPressComp(e) || isPullComp(e))) errs.push('depois dos 2 principais só isolamentos');
+    if (!exs[0] || !isPressComp(exs[0]) || slots[0].role !== 'forca') errs.push('o 1.º exercício tem de ser uma pressão de força');
+    if (!exs[1] || !isVertPull(exs[1]) || slots[1].role !== 'forca') errs.push('o 2.º exercício tem de ser uma puxada vertical de força');
+    if (!exs[2] || !isHypRow(exs[2]) || slots[2].role !== 'hiper') errs.push('o 3.º exercício tem de ser uma remada composta de hipertrofia (apoiada ou sentada)');
+    const iso = exs.slice(3);
+    if (iso.some((e) => isPressComp(e) || isPullComp(e))) errs.push('depois da remada só isolamentos');
+    if (iso.length < 2 || iso.length > 3) errs.push('o Upper tem de acabar com 2–3 isolamentos');
+    if (iso.some((e) => !['chest', 'shoulders', 'biceps', 'triceps'].includes((e.muscles || [])[0]))) errs.push('os isolamentos do Upper são de peito, ombro ou braços');
     const side = (list) => slots.filter((s) => list.includes((exOf(s).muscles || [])[0])).reduce((t, s) => t + (s.sets || 0), 0);
     if (Math.abs(side(PUSH_MUSCLES) - side(PULL_MUSCLES)) > 3) errs.push('desequilíbrio entre empurrar e puxar');
   }
@@ -511,7 +571,7 @@ function planProblems(plan) {
     if (seenDay[s.name] && seenDay[s.name] !== dow) (out[dow] ||= []).push(`${s.name} já está em ${DIAS[seenDay[s.name]]}`);
     else seenDay[s.name] = dow;
   }
-  const vol = volumeProblems(plan);
+  const vol = [...volumeProblems(plan), ...weekRuleProblems(plan)];
   if (vol.length) out.semana = vol;
   return out;
 }
@@ -562,6 +622,12 @@ function generateDay(dow, used, exclude, soft) {
 // keep = dias a manter tal como estão (com aquecimento/alongamentos/dropsets de base)
 function generatePlan(idx, avoid = [], keep = {}, base = null) {
   const exclude = new Set(planNames(db.plans[idx - 1]));
+  // Regras da semana (tríceps acima da cabeça / pushdown): se todas as opções
+  // estavam no plano anterior, essas podem repetir (senão nunca dava).
+  for (const need of [isTriOverhead, isTriPushdown]) {
+    const opts = LIBRARY.filter((e) => usable(e) && need(e) && e.groups.includes('triceps_iso'));
+    if (opts.length && opts.every((e) => exclude.has(e.name))) opts.forEach((e) => exclude.delete(e.name));
+  }
   const soft = new Set(avoid); // ao "Gerar outro plano", tenta fugir também ao atual
   for (let attempt = 0; attempt < 200; attempt++) {
     const used = new Set(Object.values(keep).flat().map((s) => s.name));
@@ -747,12 +813,13 @@ function findReplacement(plan, dow, i, prevPlan, opts = {}) {
   const muscle = (old.muscles || [])[0];
   const used = new Set(planNames(plan));
   const prev = new Set(planNames(prevPlan));
-  const volBefore = volumeProblems(plan).length;
+  const weekProbs = (p) => volumeProblems(p).length + weekRuleProblems(p).length;
+  const volBefore = weekProbs(plan);
   const fits = (e) => {
     if (!usable(e) || used.has(e.name)) return false;
     const day = sortDay(plan.days[dow].map((s, j) => (j === i ? { ...s, name: e.name } : s)));
     if (dayProblems(dow, day).length) return false;
-    const vol = volumeProblems({ ...plan, days: { ...plan.days, [dow]: day } }).length;
+    const vol = weekProbs({ ...plan, days: { ...plan.days, [dow]: day } });
     return vol === 0 || vol <= volBefore;
   };
   const sameGroup = (e) => e.groups.some((g) => groups.includes(g));
@@ -884,7 +951,7 @@ const daySlots = (dow, iso = todayIso()) => (isRestDay(dow) ? [] : getPlan(planI
 function lastPerformance(name) {
   for (let i = db.sessions.length - 1; i >= 0; i--) {
     const e = db.sessions[i].entries.find((x) => x.exercise === name);
-    if (e) return { date: db.sessions[i].date, sets: e.sets, drops: e.drops || [] };
+    if (e) return { date: db.sessions[i].date, sets: e.sets, drops: e.drops || [], prior: e.prior, pos: e.pos };
   }
   return null;
 }
@@ -900,6 +967,129 @@ function bestOf(name, beforeIdx = db.sessions.length) {
     }
   }
   return { w, e1, r0 };
+}
+
+// ---------------------------------------------------------------------
+// FADIGA E ORDEM: o rendimento num exercício depende do que veio antes.
+//   prior = séries dos mesmos músculos feitas antes no treino: um exercício
+//   anterior com o mesmo músculo principal conta a série inteira; se o
+//   músculo era só secundário (ex. tríceps no supino), conta meia série.
+//   Guardado no histórico (entry.pos, entry.prior) e em db.exercises[n].ctx.
+// ---------------------------------------------------------------------
+const CTX_GAP = 2; // diferença de séries que já muda a sugestão
+function overlapOf(before, ex) {
+  const m = (ex.muscles || [])[0];
+  if (!m || !before) return 0;
+  if ((before.muscles || [])[0] === m) return 1;
+  return (before.sec || []).includes(m) || (before.muscles || []).includes(m) ? 0.5 : 0;
+}
+// Séries dos mesmos músculos antes da posição i (setsOf dá as séries de cada exercício anterior)
+function priorSets(names, i, setsOf) {
+  const ex = LIB[names[i]] || RETIRED[names[i]] || {};
+  let t = 0;
+  for (let j = 0; j < i; j++) t += overlapOf(LIB[names[j]] || RETIRED[names[j]], ex) * setsOf(j);
+  return t;
+}
+// Arredonda ao passo do equipamento (halteres 1–2 kg, resto 2,5 kg)
+function roundEquip(name, w) {
+  const eq = (LIB[name] || {}).equip;
+  const step = eq === 'Halteres' ? (w <= 10 ? 1 : 2) : 2.5;
+  return Math.round(Math.round(w / step) * step * 100) / 100;
+}
+const equipStep = (name, w) => ((LIB[name] || {}).equip === 'Halteres' ? (w <= 10 ? 1 : 2) : 2.5);
+// Peso sugerido para hoje, a comparar com o contexto da última vez.
+//   Mais séries dos mesmos músculos antes do que da última vez → 5–10% abaixo.
+//   Mais cedo no treino → o mesmo ou mais (o de uma sessão com contexto parecido).
+function contextSuggestion(name, prior) {
+  const st = db.exercises[name] || {};
+  const last = lastPerformance(name);
+  const base = num(st.next) ?? (last ? Math.max(...last.sets.map((x) => x.w || 0)) : null);
+  const ref = st.ctx ? st.ctx.prior : (last && last.prior !== undefined ? last.prior : null);
+  const out = { w: base, base, prior, ref, note: null, adj: 0 };
+  if (!base || ref === null || ref === undefined) return out;
+  const diff = prior - ref;
+  const mus = (MUSCLE_PT[((LIB[name] || {}).muscles || [])[0]] || 'este músculo').toLowerCase();
+  if (diff >= CTX_GAP) {
+    const pct = diff >= 6 ? 0.10 : 0.05;
+    let w = roundEquip(name, base * (1 - pct));
+    if (w >= base) w = Math.round((base - equipStep(name, base)) * 100) / 100;
+    if (w <= 0 || w < base * 0.85) w = base; // o passo do equipamento é grande demais: mantém e conta com menos reps
+    out.w = w; out.adj = w < base ? -pct : 0;
+    out.note = `Hoje vem depois de mais trabalho de ${mus} (${fmtKg(prior)} séries antes; da última vez ${fmtKg(ref)}). `
+      + (w < base ? `Sugestão ${Math.round(pct * 100)}% abaixo: ${fmtKg(w)} kg em vez de ${fmtKg(base)} kg.` : `Mantém ${fmtKg(w)} kg e conta com menos reps.`);
+  } else if (diff <= -CTX_GAP) {
+    const sim = similarContext(name, prior);
+    const w = sim && sim.next > base ? sim.next : base;
+    out.w = w;
+    out.note = `Hoje vem mais cedo no treino (${fmtKg(prior)} séries de ${mus} antes; da última vez ${fmtKg(ref)}): podes usar o mesmo peso ou mais`
+      + (w > base ? ` (${fmtKg(w)} kg, como numa sessão com contexto parecido).` : '.');
+  }
+  return out;
+}
+// Sessão mais recente deste exercício com um contexto parecido (±1,5 séries antes)
+function similarContext(name, prior) {
+  for (let i = db.sessions.length - 1; i >= 0; i--) {
+    const e = db.sessions[i].entries.find((x) => x.exercise === name);
+    if (e && e.prior !== undefined && Math.abs(e.prior - prior) <= CTX_GAP - 0.5 && num(e.next)) return { date: db.sessions[i].date, next: num(e.next) };
+  }
+  return null;
+}
+// Já foi feito com peso? (os dropsets só a partir da 2.ª vez, com os pesos calculados)
+const hasWeightHistory = (name) => { const l = lastPerformance(name); return !!l && l.sets.some((x) => (x.w || 0) > 0); };
+// Exercícios de peso corporal (pull-ups, dips): o peso registado é o lastro
+const isBodyweight = (name) => { const e = LIB[name] || {}; return e.equip === 'Peso corporal' && e.tempo === 'corpo'; };
+
+// ---------------------------------------------------------------------
+// SÉRIES DE APROXIMAÇÃO antes do 1.º exercício de força do treino.
+// Calculadas do peso de trabalho; à parte, NÃO contam no histórico nem na progressão.
+// ---------------------------------------------------------------------
+const RAMP = [[0.5, 8], [0.7, 5], [0.85, 2]];
+function rampSets(name, w) {
+  const ex = LIB[name] || {};
+  if (isBodyweight(name)) {
+    return w > 0 ? [{ label: 'Só o corpo', w: 0, r: 5 }, { label: 'Metade do lastro', w: roundEquip(name, w / 2), r: 3 }]
+      : [{ label: 'Só o corpo, fácil', w: 0, r: 5 }, { label: 'Só o corpo, fácil', w: 0, r: 3 }];
+  }
+  if (!w) return RAMP.map(([p, r]) => ({ label: `${Math.round(p * 100)}%`, w: null, r }));
+  const bar = ex.equip === 'Barra' ? num(db.settings.barWeight) ?? 20 : ex.equip === 'Smith' ? num(db.settings.smithWeight) ?? 15 : 0;
+  const out = [];
+  for (const [p, r] of RAMP) {
+    const x = Math.max(bar, roundEquip(name, w * p));
+    if (x >= w || out.some((o) => o.w === x)) continue;
+    out.push({ label: `${Math.round(p * 100)}%`, w: x, r });
+  }
+  return out;
+}
+const firstStrengthIndex = (slots) => slots.findIndex((s) => s.role === 'forca');
+
+// Séries que parecem aquecimento: peso muito abaixo das outras (menos de 70%
+// da mais pesada) ou RIR 4+ com poucas reps no início. Pergunta-se ao terminar.
+function suspectWarmups(draft) {
+  const slots = daySlots(draft.dow, draft.date);
+  const out = [];
+  for (const e of draft.entries) {
+    const slot = slots.find((x) => x.id === e.slotId);
+    if (!slot) continue;
+    const done = e.sets.map((s, j) => ({ s, j })).filter((x) => x.s.done && !x.s.warm);
+    for (const { s, j } of done) {
+      if (s.notWarm) continue;
+      const w = num(s.w) ?? 0, r = num(s.r) ?? 0;
+      const others = done.filter((x) => x.j !== j).map((x) => num(x.s.w) ?? 0).filter((x) => x > 0);
+      const light = w > 0 && others.length > 0 && w < 0.7 * Math.max(...others);
+      const easyFew = j <= 1 && hasRir(s.rir) && s.rir >= 4 && r < slot.repMin;
+      if (light || easyFew) out.push({ entry: e, j, set: s, why: light ? `${fmtKg(w)} kg, bem abaixo das outras séries (${fmtKg(Math.max(...others))} kg)` : `RIR 4+ com só ${r} reps no início` });
+    }
+  }
+  return out;
+}
+// Pull-ups/dips sem lastro com o máximo de reps em todas as séries? (para perguntar pelo cinto)
+function bodyweightMaxed(draft) {
+  const slots = daySlots(draft.dow, draft.date);
+  return draft.entries.some((e) => {
+    const slot = slots.find((x) => x.id === e.slotId);
+    const sets = e.sets.filter((s) => s.done && !s.warm);
+    return slot && isBodyweight(e.exercise) && sets.length >= e.sets.length && sets.every((s) => (num(s.r) ?? 0) >= slot.repMax);
+  });
 }
 
 // Sequência de semanas seguidas com pelo menos um treino
@@ -920,22 +1110,28 @@ const newDrops = () => [{ w: '', r: '', done: false }, { w: '', r: '', done: fal
 function getDraft(iso, dow) {
   const key = draftKey(iso, dow);
   const draft = db.drafts[key] || { date: iso, dow, entries: [] };
-  draft.entries = daySlots(dow, iso).map((slot) => {
+  const slots = daySlots(dow, iso);
+  const names = slots.map((s) => s.name);
+  draft.entries = slots.map((slot, i) => {
+    // Dropset só a partir da 2.ª vez (sem histórico de peso não há pesos para calcular)
+    const dropToday = slot.drop && hasWeightHistory(slot.name);
     const ex = draft.entries.find((e) => e.slotId === slot.id && e.exercise === slot.name);
     if (ex && ex.sets.length === slot.sets) {
-      if (slot.drop && !ex.drops) ex.drops = newDrops();
-      if (!slot.drop) delete ex.drops;
+      if (dropToday && !ex.drops) ex.drops = newDrops();
+      if (!dropToday) delete ex.drops;
       return ex;
     }
-    const st = db.exercises[slot.name] || {};
-    const last = lastPerformance(slot.name);
-    const startW = st.next ?? (last ? Math.max(...last.sets.map((s) => s.w || 0)) : '');
+    // Peso sugerido conforme o contexto (o que vem antes no treino de hoje)
+    const sug = contextSuggestion(slot.name, priorSets(names, i, (j) => slots[j].sets));
+    const startW = sug.w ?? '';
     return {
       slotId: slot.id, exercise: slot.name,
       sets: Array.from({ length: slot.sets }, () => ({ w: startW === '' ? '' : kgStr(startW), r: '', rir: null, done: false })),
-      ...(slot.drop ? { drops: newDrops() } : {}),
+      ...(sug.note ? { ctxNote: sug.note } : {}),
+      ...(dropToday ? { drops: newDrops() } : {}),
     };
   });
+  draft.ramp ||= [];
   draft.warmup ||= [];
   draft.stretch ||= [];
   draft.cardio ||= { machine: CARDIO_MACHINES[0], min: '12', done: false };
@@ -951,14 +1147,22 @@ function finishWorkout(draft) {
   const inc = num(db.settings.increment) || 2.5;
   const changes = [], prs = [], entries = [];
 
-  for (const e of draft.entries) {
+  // Contexto: posição no treino e séries dos mesmos músculos feitas antes
+  const names = draft.entries.map((e) => e.exercise);
+  const doneSets = draft.entries.map((e) => e.sets.filter((s) => s.done && !s.warm).length);
+  draft.entries.forEach((e, i) => {
     const slot = slots.find((s) => s.id === e.slotId);
-    const sets = e.sets.filter((s) => s.done).map((s) => ({ w: num(s.w) ?? 0, r: num(s.r) ?? 0, rir: hasRir(s.rir) ? s.rir : null }));
-    if (!slot || !sets.length) continue;
+    const mk = (s) => ({ w: num(s.w) ?? 0, r: num(s.r) ?? 0, rir: hasRir(s.rir) ? s.rir : null });
+    // Séries de aquecimento (confirmadas) não contam: ficam à parte
+    const sets = e.sets.filter((s) => s.done && !s.warm).map(mk);
+    const warm = e.sets.filter((s) => s.done && s.warm).map(mk);
+    if (!slot || !sets.length) return;
     const drops = (e.drops || []).filter((d) => d.done).map((d) => ({ w: num(d.w) ?? 0, r: num(d.r) ?? 0 }));
     // Os drops ficam no histórico mas não contam para a progressão nem para os recordes
-    entries.push({ slotId: e.slotId, exercise: e.exercise, role: slot.role, repMin: slot.repMin, repMax: slot.repMax, planned: e.sets.length, sets, ...(drops.length ? { drops } : {}) });
-  }
+    entries.push({ slotId: e.slotId, exercise: e.exercise, role: slot.role, repMin: slot.repMin, repMax: slot.repMax, planned: e.sets.length, sets,
+      pos: i + 1, prior: priorSets(names, i, (j) => doneSets[j]),
+      ...(warm.length ? { warm } : {}), ...(drops.length ? { drops } : {}) });
+  });
   if (!entries.length) return null;
 
   for (const e of entries) {
@@ -980,13 +1184,38 @@ function finishWorkout(draft) {
     const allMax = e.sets.length >= e.planned && e.sets.every((s) => s.r >= e.repMax);
     const anyBelow = e.sets.some((s) => s.r < e.repMin);
     const failedLow = e.sets.some((s) => s.r < e.repMin && s.rir === 0); // falha real abaixo do alvo
-    if (allMax) {
+    // Fadiga do contexto: hoje veio depois de mais trabalho dos mesmos músculos do que da última vez
+    const refPrior = st.ctx ? st.ctx.prior : null;
+    const fatigued = refPrior !== null && e.prior - refPrior >= CTX_GAP;
+    const mus = (MUSCLE_PT[((LIB[e.exercise] || {}).muscles || [])[0]] || '').toLowerCase();
+    const bwEx = isBodyweight(e.exercise);
+    if (allMax && bwEx && w === 0 && db.settings.belt !== true) {
+      // Peso corporal no máximo do intervalo: sem cinto, descida mais lenta (4 s)
+      st.next = 0; st.below = 0;
+      if (db.settings.belt === false) {
+        st.slow = true;
+        st.hint = { type: 'up', text: `Passaste as ${e.repMax} reps em todas as séries. Sem cinto de lastro: faz a descida em 4 s (conta 4 a descer) para ficar mais difícil.` };
+        changes.push(`↑ ${e.exercise}: descida lenta (4 s)`);
+      } else {
+        st.hint = { type: 'up', text: `Passaste as ${e.repMax} reps em todas as séries. Acrescenta 2,5 kg (cinto de lastro ou halter entre as pernas) ou, sem cinto, desce em 4 s.` };
+        changes.push(`↑ ${e.exercise}: +2,5 kg ou descida lenta`);
+      }
+    } else if (allMax && bwEx) {
+      // Com cinto (ou já com lastro): +2,5 kg
+      st.next = round05(w + 2.5); st.below = 0; st.slow = false;
+      st.hint = { type: 'up', text: `Passaste as ${e.repMax} reps em todas as séries. Acrescenta 2,5 kg (cinto de lastro ou halter entre as pernas): ${fmtKg(st.next)} kg de lastro.` };
+      changes.push(`↑ ${e.exercise}: +2,5 kg de lastro (${fmtKg(st.next)} kg)`);
+    } else if (allMax) {
       const step = easy ? inc * 2 : inc;
       st.next = round05(w + step); st.below = 0;
       st.hint = easy
         ? { type: 'up', text: `Máximo de reps e ainda sobrava (RIR acima de ${tgt.rir}). Sobe mais: ${fmtKg(st.next)} kg (+${fmtKg(step)}).` }
         : { type: 'up', text: `Chegaste ao máximo (${e.repMax} reps) em todas as séries. Sobe para ${fmtKg(st.next)} kg.` };
       changes.push(`↑ ${e.exercise}: ${fmtKg(st.next)} kg${easy ? ' (subida maior)' : ''}`);
+    } else if ((failedLow || anyBelow) && fatigued) {
+      // Descida explicada pela fadiga do contexto: não conta como falha, não baixa 10%
+      st.next = w;
+      st.hint = { type: 'warn', text: `Ficaste abaixo de ${e.repMin} reps, mas hoje vinhas com mais trabalho de ${mus} antes (${fmtKg(e.prior)} séries; da última vez ${fmtKg(refPrior)}). É fadiga do contexto: não conta como falha.` };
     } else if (failedLow) {
       st.next = w;
       st.hint = { type: 'warn', text: `Chegaste à falha (RIR 0) abaixo de ${e.repMin} reps. Mantém ${fmtKg(w)} kg e tenta ganhar repetições.` };
@@ -1001,6 +1230,8 @@ function finishWorkout(draft) {
         st.hint = { type: 'warn', text: `Ficaste abaixo de ${e.repMin} reps. Se voltar a acontecer, o peso baixa 10%.` };
       }
     } else { st.next = w; st.below = 0; st.hint = null; }
+    st.ctx = { prior: e.prior, pos: e.pos }; // contexto da sugestão guardada
+    e.next = st.next;                         // sugestão que saiu desta sessão (para comparar contextos)
   }
 
   const session = {
@@ -1176,7 +1407,7 @@ function renderTreino() {
   const plan = getPlan(planIndex(iso));
   view.innerHTML = `<div class="chips">${chips}</div>${todayCard}
     ${warmupCard(plan.warmup[dow] || [], draft)}
-    ${slots.map((slot, i) => exerciseCard(slot, draft.entries[i])).join('')}
+    ${slots.map((slot, i) => exerciseCard(slot, draft.entries[i], i === firstStrengthIndex(slots) ? draft : null)).join('')}
     ${stretchCard(plan.stretch[dow] || [], draft)}
     ${CARDIO_DAYS.includes(dow) ? cardioCard(draft) : ''}
     <button class="btn btn-primary btn-block" data-action="finish">Terminar treino</button>
@@ -1325,7 +1556,30 @@ function summaryCard(s) {
     <div class="card">${sessionDetails(s, true)}</div>`;
 }
 
-function exerciseCard(slot, entry) {
+// Bloco das séries de aproximação (à parte, não contam)
+function rampBlock(slot, entry, draft) {
+  const w = num(entry.sets[0].w) ?? num(String((db.exercises[slot.name] || {}).next ?? ''));
+  const list = rampSets(slot.name, w);
+  const bw = isBodyweight(slot.name);
+  const rows = list.map((x, k) => `<div class="ramp-row ${draft.ramp[k] ? 'done' : ''}">
+      <span class="ramp-pct">${esc(x.label)}</span>
+      <span class="ramp-w">${x.w === null ? `${esc(x.label)} do peso de trabalho` : bw && !x.w ? 'peso do corpo' : `${fmtKg(x.w)} kg`} × ${x.r}</span>
+      <button class="check" data-action="ramp-tick" data-k="${k}" aria-label="Marcar aproximação ${k + 1}">✓</button>
+    </div>`).join('');
+  return `<div class="ramp" data-ramp="${slot.id}">
+    <div class="ramp-h"><b>Séries de aproximação</b> · à parte, não contam no histórico</div>
+    ${rows}
+    <p class="small muted" style="margin:4px 0 0">Descanso curto (~1 min), sem chegar perto da falha.</p>
+  </div>`;
+}
+function refreshRamp(card, slot, entry) {
+  const el = card && card.querySelector('.ramp');
+  if (!el) return;
+  const draft = getDraft(todayIso(), ui.dow);
+  el.outerHTML = rampBlock(slot, entry, draft);
+}
+
+function exerciseCard(slot, entry, rampDraft = null) {
   const ex = LIB[slot.name] || { equip: '', type: '', muscles: [] };
   const st = db.exercises[slot.name] || {};
   const last = lastPerformance(slot.name);
@@ -1359,6 +1613,10 @@ function exerciseCard(slot, entry) {
     </div>
     ${tempoBlock(slot.name, slot.role)}
     ${st.hint ? `<div class="hint hint-${st.hint.type}">${esc(st.hint.text)}</div>` : ''}
+    ${entry.ctxNote ? `<div class="hint hint-ctx">${esc(entry.ctxNote)}</div>` : ''}
+    ${st.slow && isBodyweight(slot.name) && db.settings.belt !== true ? '<div class="hint hint-up">Descida lenta: 4 s a descer em todas as reps.</div>' : ''}
+    ${slot.drop && !entry.drops ? '<div class="drop-note">Dropset <b>a partir da 2.ª vez</b>: hoje ainda não há pesos teus para calcular os drops. Faz a última série normal.</div>' : ''}
+    ${rampDraft ? rampBlock(slot, entry, rampDraft) : ''}
     ${rows}
     <div class="ex-tools">
       <button class="btn" data-action="toggle-notes">📝 Notas${note ? ' •' : ''}</button>
@@ -1701,6 +1959,7 @@ function renderPlano() {
         <label class="field">Volume (s)<input type="number" inputmode="numeric" data-setting="rest.volume" value="${s.rest.volume}"></label>
       </div>
       <label class="checkline"><input type="checkbox" data-setting="sound" ${s.sound ? 'checked' : ''}> Som no fim do descanso</label>
+      <label class="checkline"><input type="checkbox" data-setting="belt" ${s.belt ? 'checked' : ''}> Tenho cinto de lastro (pull-ups/dips: +2,5 kg em vez de descida lenta)</label>
     </div>
     <div class="card">
       <details class="lib"><summary><h2 style="margin:0">Biblioteca (${LIBRARY.filter(usable).length} exercícios)</h2></summary>
@@ -1883,6 +2142,13 @@ main.addEventListener('click', (ev) => {
     save();
   }
 
+  if (a === 'ramp-tick') {
+    const d = getDraft(iso, ui.dow), k = Number(el.dataset.k);
+    d.ramp[k] = !d.ramp[k];
+    el.closest('.ramp-row').classList.toggle('done', d.ramp[k]);
+    if (d.ramp[k]) startTimer(60, 'Aproximação');
+    save();
+  }
   if (a === 'rir') {
     const row = el.closest('.set');
     const entry = getDraft(iso, ui.dow).entries.find((e) => e.slotId === row.dataset.slot);
@@ -1986,7 +2252,18 @@ main.addEventListener('click', (ev) => {
   if (a === 'include-ex') { includeExercise(el.dataset.name); render(); toast(`${el.dataset.name} voltou à biblioteca`); return; }
 
   if (a === 'finish') {
-    const session = finishWorkout(getDraft(iso, ui.dow));
+    const draft = getDraft(iso, ui.dow);
+    // Séries que parecem aquecimento: pergunta e, se sim, não contam
+    for (const x of suspectWarmups(draft)) {
+      const yes = confirm(`${x.entry.exercise}, série ${x.j + 1}: ${fmtKg(num(x.set.w) ?? 0)} kg × ${num(x.set.r) ?? 0}${hasRir(x.set.rir) ? ` (RIR ${rirStr(x.set.rir)})` : ''}.\n${x.why[0].toUpperCase() + x.why.slice(1)}.\n\nFoi uma série de aquecimento? OK = sim, não conta no histórico nem na progressão.`);
+      x.set[yes ? 'warm' : 'notWarm'] = true;
+    }
+    // Pull-ups/dips no máximo: pergunta uma vez se tem cinto de lastro
+    if ((db.settings.belt === null || db.settings.belt === undefined) && bodyweightMaxed(draft)) {
+      db.settings.belt = confirm('Passaste o máximo de reps num exercício de peso corporal (pull-ups/dips).\n\nTens cinto de lastro (ou forma de prender um halter à cintura / entre as pernas)?\nOK = sim · Cancelar = não (passa a descida lenta de 4 s)\n\nPodes mudar isto no separador Plano.');
+    }
+    save();
+    const session = finishWorkout(draft);
     if (!session) { toast('Marca pelo menos uma série como feita ✓'); return; }
     stopTimer(); petals(session.prs.length ? 60 : 36);
     toast(session.prs.length ? `🏆 ${session.prs.length} ${session.prs.length === 1 ? 'recorde novo' : 'recordes novos'}!` : 'Treino guardado 🌸');
@@ -2058,6 +2335,7 @@ main.addEventListener('input', (ev) => {
       card.querySelector(`.set[data-set="${k}"] [data-field="w"]`).value = inp.value.trim();
     }
     refreshDropHints(card, slot, entry);
+    if (j === 0) refreshRamp(card, slot, entry);
   }
   save();
 });
@@ -2077,6 +2355,7 @@ main.addEventListener('change', (ev) => {
     const k = el.dataset.setting;
     if (k === 'startDate') { if (el.value) db.settings.startDate = isoDate(mondayOf(parseDate(el.value))); db.drafts = {}; }
     else if (k === 'sound') db.settings.sound = el.checked;
+    else if (k === 'belt') db.settings.belt = el.checked;
     else if (k.startsWith('rest.')) db.settings.rest[k.slice(5)] = Math.max(10, parseInt(el.value, 10) || 60);
     else db.settings[k] = num(el.value) ?? db.settings[k];
     save(); render(); toast('Definições guardadas');

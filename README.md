@@ -18,10 +18,19 @@ Web app instalável para registar treinos no iPhone. Funciona offline e guarda t
 
 - **Dias fixos**: Seg Upper, Ter Lower, Qua Push, Qui Pull, Sex Legs. Fim de semana é descanso (podes escolher um treino na mesma).
 - **Planos de 4 semanas**: a app conta as semanas desde a data de início. A cada 4 semanas gera um plano novo a partir da biblioteca, **sem repetir nenhum exercício do plano anterior** (nem dentro do mesmo plano). "Gerar outro plano" refaz o plano atual.
-- **Moldes por dia** (`TEMPLATES` em `app.js`): ordem pesado → leve. 1.º exercício de força (5–8 reps), meio hipertrofia (8–12), fim volume (12–15). Upper e Lower têm 2 exercícios de força com 4 séries. Lower e Legs acabam com abdominais + oblíquos. 5–6 exercícios e 15–18 séries por treino.
+- **Moldes por dia** (`TEMPLATES` em `app.js`): ordem pesado → leve. 1.º exercício de força (5–8 reps), meio hipertrofia (8–12), fim volume (12–15). Upper e Lower têm 2 exercícios de força com 4 séries. Lower e Legs acabam com estabilidade da coluna (dead bug/prancha). 5–6 exercícios e 15–18 séries por treino.
 - **Sem elevações de glúteos**: o gerador e o editor bloqueiam hip thrust, glute bridge e variantes.
 - **Histórico por exercício**: guardado pelo nome. Se o exercício voltar num plano futuro, a app lembra-se do último peso.
 - **Progressão**: máximo de reps em todas as séries → sugere +2,5 kg; abaixo do mínimo duas vezes seguidas → baixa 10%.
+- **Upper (Seg)**: 1 pressão de força + 1 puxada vertical de força → 1 remada composta de hipertrofia (apoiada/sentada) → 2–3 isolamentos (peito/ombro/braços).
+- **Séries**: hipertrofia e força no mínimo 3; 2 séries só em exercícios de volume no fim (máx. 2 por treino); 15–18 por treino.
+- **Ângulo do peito**: pressão principal inclinada → isolamento plano ou de cima para baixo, e vice-versa.
+- **Braços completos**: variantes parciais (reverse-grip pushdown, kickback, hammer, reverse curl, concentration) só como 2.º exercício. Na semana há tríceps acima da cabeça e tríceps de empurrar para baixo; o bíceps principal é sempre um curl de palma para cima.
+- **Dropsets** só a partir da 2.ª vez num exercício (com os pesos calculados).
+- **Séries de aproximação** antes do 1.º exercício de força (50% × 8, 70% × 5, 85% × 2), à parte: não contam.
+- **Aquecimento registado**: ao terminar, uma série muito mais leve que as outras (< 70%) ou RIR 4+ com poucas reps no início → pergunta se foi aquecimento; se sim, não conta.
+- **Fadiga e ordem**: o histórico guarda a posição no treino e as séries dos mesmos músculos feitas antes. Mais trabalho antes do que da última vez → peso 5–10% abaixo; mais cedo → o mesmo ou mais. Menos reps explicadas pelo contexto não contam como falha.
+- **Peso corporal** (pull-ups, dips): máximo de reps em todas as séries → +2,5 kg com cinto de lastro, ou descida de 4 s sem cinto (pergunta uma vez; muda no Plano).
 
 ## RIR, aquecimento, alongamentos, cardio e peso
 
@@ -38,7 +47,7 @@ Os dados ficam no `localStorage` com a chave `planoTreino.v2`. Na primeira abert
 ## Publicar uma versão nova
 
 1. Altera os ficheiros.
-2. Sobe a versão em `sw.js` (`treino-v13` → `treino-v14`).
+2. Sobe a versão em `sw.js` (`treino-v14` → `treino-v15`).
 3. Faz commit e push para `main`. O GitHub Pages publica em 1–2 minutos.
 4. No iPhone, abre a app duas vezes (a 1.ª descarrega a versão nova, a 2.ª mostra-a).
 

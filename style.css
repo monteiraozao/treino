@@ -334,3 +334,13 @@ details.tempo[open] > summary::after { transform: none; content: "✕"; font-siz
 .inp-sm input { width: 84px; min-height: 36px; padding: 6px 30px 6px 10px; text-align: right; font-weight: 600; }
 #flexibilidade .inp input { width: 100%; padding-right: 40px; text-align: right; font-weight: 600; }
 .inp-sm .unit, #flexibilidade .inp .unit { position: absolute; right: 10px; top: 50%; transform: translateY(-50%); color: var(--muted); font-size: 13px; pointer-events: none; }
+
+/* Contexto (fadiga/ordem) e séries de aproximação */
+.hint-ctx { background: #eef0f8; color: #3d4a7a; }
+.ramp { border: 1.5px dashed #d9cfc2; border-radius: 14px; padding: 8px 10px; margin: 4px 0 10px; background: #fffdf9; }
+.ramp-h { font-size: 12.5px; color: var(--muted, #8a8177); margin-bottom: 6px; }
+.ramp-row { display: grid; grid-template-columns: 48px 1fr 44px; align-items: center; gap: 8px; padding: 3px 0; font-size: 14px; }
+.ramp-row .check { width: 44px; height: 36px; font-size: 17px; }
+.ramp-row.done .check { background: #b9b1a4; color: #fff; }
+.ramp-row.done .ramp-w { text-decoration: line-through; opacity: .6; }
+.ramp-pct { font-weight: 600; color: #8a8177; font-size: 13px; }
