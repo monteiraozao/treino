@@ -236,7 +236,7 @@ function freshDb() {
       smithWeight: 15,
       rest: { forca: 150, hiper: 90, volume: 60 },
       sound: true,
-      ankleKg: null, // peso de CADA caneleira (kg) para pull-ups/dips; null = ainda não perguntado, 0 = não tem
+      ankles: null,  // caneleiras que tem (kg de cada uma), ex. [1,2,3,4,5,6]; null = ainda não perguntado, [] = não tem
     },
     plans: {},     // { 0: {n, start, days:{1:[slots],...}}, 1: ... }
     exercises: {}, // estado por exercício: { next, below, hint }
@@ -301,6 +301,12 @@ function save() {
 let db = load();
 // O utilizador voltou a incluir as remadas com barra (só a dobradiça com carga lhe dói):
 // tira-as dos excluídos uma vez, se tiverem sido excluídas na app.
+// Versão anterior guardava o peso de uma caneleira (par fixo): passa a lista
+if (db.settings.ankleKg !== undefined) {
+  const k = num(db.settings.ankleKg);
+  if (!Array.isArray(db.settings.ankles) && k !== null) db.settings.ankles = k > 0 ? [k, k] : [];
+  delete db.settings.ankleKg;
+}
 if (!db.rowsBack) {
   const back = (n) => /row/i.test(n) && /barbell|t-bar|pendlay|yates|smith/i.test(n);
   db.excluded = (db.excluded || []).filter((n) => !back(n));
@@ -1045,15 +1051,48 @@ function similarContext(name, prior) {
 }
 // Já foi feito com peso? (os dropsets só a partir da 2.ª vez, com os pesos calculados)
 const hasWeightHistory = (name) => { const l = lastPerformance(name); return !!l && l.sets.some((x) => (x.w || 0) > 0); };
-// Caneleiras: próximo passo de peso extra acima de w (1 caneleira, depois as 2).
-// undefined = ainda não sabemos o peso; null = já não dá para pôr mais.
-function ankleStepUp(w) {
-  const k = num(db.settings.ankleKg);
-  if (db.settings.ankleKg === null || db.settings.ankleKg === undefined || k === null) return undefined;
-  if (k <= 0) return null;
-  const n = [1, 2].find((x) => x * k > (w || 0) + 1e-9);
-  return n ? { n, kg: Math.round(n * k * 100) / 100 } : null;
+// CANELEIRAS (pull-ups/dips): o utilizador tem um conjunto de caneleiras de
+// vários pesos (ex. 1 a 6 kg) e pode usar várias ao mesmo tempo. O peso extra
+// é a soma das que puser. A progressão sobe aos poucos: o total possível logo
+// acima do atual (normalmente +1 kg), até ao total de todas; depois disso,
+// descida lenta (4 s) ou pausa em cima.
+// "1-6", "1 a 6", "1,2,3,4,5,6", "2,5 5" → lista de pesos; "0" ou vazio → nenhuma
+function parseAnkles(txt) {
+  const t = String(txt ?? '').trim().toLowerCase();
+  if (!t || t === '0') return [];
+  const range = t.match(/^(\d+(?:[.,]\d+)?)\s*(?:-|–|a|até)\s*(\d+(?:[.,]\d+)?)$/);
+  if (range) {
+    const [a, b] = [num(range[1]), num(range[2])].sort((x, y) => x - y);
+    const out = []; for (let k = Math.max(1, Math.ceil(a)); k <= Math.floor(b) && out.length < 30; k++) out.push(k);
+    return out;
+  }
+  // Com espaços ou «;» a separar, a vírgula é decimal (2,5); só com vírgulas, separa a lista (1,2,3)
+  const parts = /[;\s]/.test(t) ? t.split(/[;\s]+/).map((x) => x.replace(/,$/, '')) : t.split(',');
+  return parts.map(num).filter((x) => x !== null && x > 0 && x <= 20).sort((x, y) => x - y);
 }
+const ankleList = () => (Array.isArray(db.settings.ankles) ? db.settings.ankles : null);
+const ankleStr = (a) => (a.length ? (a.length > 2 && a.every((x, i) => i === 0 || x === a[i - 1] + 1) ? `${fmtKg(a[0])} a ${fmtKg(a[a.length - 1])} kg` : `${a.map(fmtKg).join(', ')} kg`) : 'nenhuma');
+// Totais possíveis com qualquer combinação de caneleiras (para cada total,
+// a combinação com menos caneleiras e, em empate, a mais equilibrada)
+function ankleCombos(list) {
+  const items = list.slice(0, 14);
+  const best = new Map();
+  for (let mask = 1; mask < (1 << items.length); mask++) {
+    const parts = items.filter((_, i) => mask & (1 << i)).sort((a, b) => b - a);
+    const kg = Math.round(parts.reduce((t, x) => t + x, 0) * 100) / 100;
+    const spread = parts[0] - parts[parts.length - 1];
+    const cur = best.get(kg);
+    if (!cur || parts.length < cur.parts.length || (parts.length === cur.parts.length && spread < cur.spread)) best.set(kg, { kg, parts, spread });
+  }
+  return [...best.values()].sort((a, b) => a.kg - b.kg);
+}
+// Próximo passo acima de w. undefined = ainda não sabemos as caneleiras; null = já não dá para pôr mais.
+function ankleStepUp(w) {
+  const list = ankleList();
+  if (!list) return undefined;
+  return ankleCombos(list).find((c) => c.kg > (w || 0) + 1e-9) || null;
+}
+const comboStr = (c) => (c.parts.length === 1 ? `1 caneleira de ${fmtKg(c.parts[0])} kg` : `${c.parts.length} caneleiras (${c.parts.map(fmtKg).join(' + ')} kg)`);
 // Exercícios de peso corporal (pull-ups, dips): o peso registado é o peso extra (caneleiras)
 const isBodyweight = (name) => { const e = LIB[name] || {}; return e.equip === 'Peso corporal' && e.tempo === 'corpo'; };
 
@@ -1208,17 +1247,17 @@ function finishWorkout(draft) {
     const mus = (MUSCLE_PT[((LIB[e.exercise] || {}).muscles || [])[0]] || '').toLowerCase();
     const bwEx = isBodyweight(e.exercise);
     if (allMax && bwEx) {
-      // Pull-ups/dips no máximo do intervalo: caneleiras (1, depois 2) e, sem mais peso, descida lenta/pausa
+      // Pull-ups/dips no máximo do intervalo: caneleiras a subir aos poucos e, sem mais peso, descida lenta/pausa
       st.below = 0;
       const step = ankleStepUp(w);
       if (step === undefined) {
         st.next = w;
-        st.hint = { type: 'up', text: `Passaste as ${e.repMax} reps em todas as séries. Põe caneleiras (diz no separador Plano quanto pesa cada uma) ou faz a descida em 4 s.` };
+        st.hint = { type: 'up', text: `Passaste as ${e.repMax} reps em todas as séries. Põe caneleiras (diz no separador Plano que caneleiras tens) ou faz a descida em 4 s.` };
         changes.push(`↑ ${e.exercise}: caneleiras ou descida lenta`);
       } else if (step) {
         st.next = step.kg; st.slow = false;
-        st.hint = { type: 'up', text: `Passaste as ${e.repMax} reps em todas as séries. Põe ${step.n === 1 ? '1 caneleira' : 'as 2 caneleiras'}: ${fmtKg(step.kg)} kg de peso extra (regista-o no peso).` };
-        changes.push(`↑ ${e.exercise}: ${step.n === 1 ? '1 caneleira' : '2 caneleiras'} (+${fmtKg(step.kg)} kg)`);
+        st.hint = { type: 'up', text: `Passaste as ${e.repMax} reps em todas as séries. Sobe para ${fmtKg(step.kg)} kg de peso extra: ${comboStr(step)}. Regista ${fmtKg(step.kg)} kg no peso.` };
+        changes.push(`↑ ${e.exercise}: +${fmtKg(step.kg)} kg, ${comboStr(step)}`);
       } else {
         st.next = w; st.slow = true;
         st.hint = { type: 'up', text: `Passaste as ${e.repMax} reps em todas as séries${w > 0 ? ` com ${fmtKg(w)} kg de caneleiras` : ''} e já não dá para pôr mais peso: faz a descida em 4 s ou uma pausa de 1–2 s em cima.` };
@@ -1981,7 +2020,7 @@ function renderPlano() {
         <label class="field">Volume (s)<input type="number" inputmode="numeric" data-setting="rest.volume" value="${s.rest.volume}"></label>
       </div>
       <label class="checkline"><input type="checkbox" data-setting="sound" ${s.sound ? 'checked' : ''}> Som no fim do descanso</label>
-      <label class="field">Caneleira, peso de cada uma (kg) · pull-ups e dips<input type="text" inputmode="decimal" data-setting="ankleKg" value="${s.ankleKg === null || s.ankleKg === undefined ? '' : kgStr(s.ankleKg)}" placeholder="ex. 2,5 (0 = não tenho)"></label>
+      <label class="field">Caneleiras que tens (kg) · pull-ups e dips<input type="text" data-setting="ankles" value="${Array.isArray(s.ankles) ? (s.ankles.length ? esc(ankleStr(s.ankles).replace(' kg', '').replace(' a ', '-')) : '0') : ''}" placeholder="ex. 1-6 (0 = não tenho)"></label>
 
     </div>
     <div class="card">
@@ -2369,11 +2408,10 @@ main.addEventListener('click', (ev) => {
       const yes = confirm(`${x.entry.exercise}, série ${x.j + 1}: ${fmtKg(num(x.set.w) ?? 0)} kg × ${num(x.set.r) ?? 0}${hasRir(x.set.rir) ? ` (RIR ${rirStr(x.set.rir)})` : ''}.\n${x.why[0].toUpperCase() + x.why.slice(1)}.\n\nFoi uma série de aquecimento? OK = sim, não conta no histórico nem na progressão.`);
       x.set[yes ? 'warm' : 'notWarm'] = true;
     }
-    // Pull-ups/dips no máximo: pergunta uma vez quanto pesa cada caneleira
-    if ((db.settings.ankleKg === null || db.settings.ankleKg === undefined) && bodyweightMaxed(draft)) {
-      const v = prompt('Passaste o máximo de reps num exercício de peso corporal (pull-ups/dips).\n\nQuanto pesa CADA caneleira (kg)? Escreve 0 se não tiveres.\nPodes mudar isto no separador Plano.', '');
-      const kg = v === null ? null : num(v);
-      if (kg !== null && kg >= 0 && kg <= 20) db.settings.ankleKg = kg;
+    // Pull-ups/dips no máximo: pergunta uma vez que caneleiras tem
+    if (!ankleList() && bodyweightMaxed(draft)) {
+      const v = prompt('Passaste o máximo de reps num exercício de peso corporal (pull-ups/dips).\n\nQue caneleiras tens (kg de cada uma)? Ex.: «1-6» para 1, 2, 3, 4, 5 e 6 kg, ou «2,5 5». Escreve 0 se não tiveres.\nPodes mudar isto no separador Plano.', '1-6');
+      if (v !== null) db.settings.ankles = parseAnkles(v);
     }
     save();
     const session = finishWorkout(draft);
@@ -2468,7 +2506,7 @@ main.addEventListener('change', (ev) => {
     const k = el.dataset.setting;
     if (k === 'startDate') { if (el.value) db.settings.startDate = isoDate(mondayOf(parseDate(el.value))); db.drafts = {}; }
     else if (k === 'sound') db.settings.sound = el.checked;
-    else if (k === 'ankleKg') { const v = num(el.value); db.settings.ankleKg = v !== null && v >= 0 && v <= 20 ? v : null; }
+    else if (k === 'ankles') db.settings.ankles = el.value.trim() === '' ? null : parseAnkles(el.value);
     else if (k.startsWith('rest.')) db.settings.rest[k.slice(5)] = Math.max(10, parseInt(el.value, 10) || 60);
     else db.settings[k] = num(el.value) ?? db.settings[k];
     save(); render(); toast('Definições guardadas');

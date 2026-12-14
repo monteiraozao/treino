@@ -1,6 +1,6 @@
 // Teste da progressão: dropsets só a partir da 2.ª vez, séries de aproximação,
 // séries de aquecimento (perguntar e não contar), fadiga/ordem dos exercícios
-// e peso corporal (caneleiras, depois descida lenta/pausa).
+// e peso corporal (caneleiras de vários pesos, depois descida lenta/pausa).
 // Corre com:  node tests/progressao.test.js   (precisa do Playwright)
 const path = require('path');
 const { chromium } = require('playwright');
@@ -14,7 +14,7 @@ const check = (cond, msg) => { console.log(`${cond ? '✓' : '✗'} ${msg}`); if
   try {
     const page = await browser.newPage();
     const errors = []; page.on('pageerror', (e) => errors.push(e.message));
-    const dialogs = []; page.on('dialog', (d) => { dialogs.push(d.message()); d.type() === 'prompt' ? d.accept('2,5') : d.accept(); });
+    const dialogs = []; page.on('dialog', (d) => { dialogs.push(d.message()); d.type() === 'prompt' ? d.accept('1-6') : d.accept(); });
     await page.goto(APP);
 
     const r = await page.evaluate(() => {
@@ -77,7 +77,7 @@ const check = (cond, msg) => { console.log(`${cond ? '✓' : '✗'} ${msg}`); if
 
       // --- 5. Peso corporal: máximo do intervalo em todas as séries ---
       const bw = (ankle, w) => {
-        db.sessions = []; db.exercises = {}; db.drafts = {}; db.settings.ankleKg = ankle;
+        db.sessions = []; db.exercises = {}; db.drafts = {}; db.settings.ankles = ankle;
         plan.days[4] = [S('Pull-up', 'forca', 3, 5, 8)];
         const dd = getDraft(iso, 4);
         dd.entries[0].sets.forEach((s) => Object.assign(s, { w: String(w), r: '9', rir: 1, done: true }));
@@ -86,11 +86,17 @@ const check = (cond, msg) => { console.log(`${cond ? '✓' : '✗'} ${msg}`); if
         const x = db.exercises['Pull-up'];
         return { maxed, next: x.next, slow: !!x.slow, hint: x.hint && x.hint.text };
       };
-      out.bw0 = bw(2.5, 0);     // sem caneleiras → 1 caneleira
-      out.bw1 = bw(2.5, 2.5);   // com 1 → as 2
-      out.bw2 = bw(2.5, 5);     // com as 2 → já não dá mais peso
-      out.bwNone = bw(0, 0);    // não tem caneleiras
+      const SET = parseAnkles('1-6');  // caneleiras de 1 a 6 kg, pode usar várias
+      out.parse = { range: SET, list: parseAnkles('1,2,3'), dec: parseAnkles('2,5 5'), none: parseAnkles('0') };
+      out.bw0 = bw(SET, 0);     // sem peso → 1 kg
+      out.bw1 = bw(SET, 6);     // 6 kg → 7 kg (2 caneleiras)
+      out.bw2 = bw(SET, 14);    // 14 kg → 15 kg (3 caneleiras)
+      out.bwMax = bw(SET, 21);  // todas (21 kg) → já não dá mais peso
+      out.bwNone = bw([], 0);   // não tem caneleiras
       out.bwUnknown = bw(null, 0);
+      // Subir sempre aos poucos: passos entre totais possíveis
+      const totals = ankleCombos(SET).map((c) => c.kg);
+      out.steps = { max: Math.max(...totals.slice(1).map((x, i) => x - totals[i])), top: totals[totals.length - 1], n: totals.length };
       save();
       return out;
     });
@@ -119,9 +125,12 @@ const check = (cond, msg) => { console.log(`${cond ? '✓' : '✗'} ${msg}`); if
     check(r.warmEntry.sets.join() === '50,50,50' && r.warmEntry.warm.join() === '30' && r.warmEntry.best === 50,
       `aquecimento confirmado não conta: séries ${r.warmEntry.sets.join('/')} · à parte ${r.warmEntry.warm.join('/')} · melhor ${r.warmEntry.best} kg`);
     // 5. Peso corporal
-    check(r.bw0.maxed && r.bw0.next === 2.5 && /1 caneleira/.test(r.bw0.hint) && !r.bw0.slow, `pull-ups no máximo sem peso: 1 caneleira (+${r.bw0.next} kg)`);
-    check(r.bw1.next === 5 && /2 caneleiras/.test(r.bw1.hint), `com 1 caneleira: as 2 (+${r.bw1.next} kg)`);
-    check(r.bw2.next === 5 && r.bw2.slow && /4 s/.test(r.bw2.hint) && /pausa/.test(r.bw2.hint), 'com as 2 caneleiras: descida de 4 s ou pausa em cima');
+    check(JSON.stringify(r.parse) === JSON.stringify({ range: [1, 2, 3, 4, 5, 6], list: [1, 2, 3], dec: [2.5, 5], none: [] }), `perceber as caneleiras: «1-6», «1,2,3», «2,5 5», «0» → ${JSON.stringify(r.parse)}`);
+    check(r.bw0.maxed && r.bw0.next === 1 && /1 caneleira de 1 kg/.test(r.bw0.hint) && !r.bw0.slow, `pull-ups no máximo sem peso: +${r.bw0.next} kg («${r.bw0.hint}»)`);
+    check(r.bw1.next === 7 && /2 caneleiras \(4 \+ 3 kg\)/.test(r.bw1.hint), `com 6 kg: sobe para ${r.bw1.next} kg (2 caneleiras equilibradas)`);
+    check(r.bw2.next === 15 && /3 caneleiras/.test(r.bw2.hint), `com 14 kg: sobe para ${r.bw2.next} kg (várias caneleiras)`);
+    check(r.steps.max === 1 && r.steps.top === 21, `sobe de 1 em 1 kg até ao total de todas (${r.steps.top} kg, ${r.steps.n} passos)`);
+    check(r.bwMax.next === 21 && r.bwMax.slow && /4 s/.test(r.bwMax.hint) && /pausa/.test(r.bwMax.hint), 'com todas as caneleiras: descida de 4 s ou pausa em cima');
     check(r.bwNone.next === 0 && r.bwNone.slow, 'sem caneleiras: descida lenta logo');
     check(/caneleiras/.test(r.bwUnknown.hint) && /4 s/.test(r.bwUnknown.hint), 'peso das caneleiras ainda por saber: sugere as duas opções');
 
@@ -131,7 +140,7 @@ const check = (cond, msg) => { console.log(`${cond ? '✓' : '✗'} ${msg}`); if
       const S = (name, role, sets, repMin, repMax) => ({ id: uid(), name, role, sets, repMin, repMax });
       plan.days[4] = [S('Pull-up', 'forca', 4, 5, 8), S('Barbell Row', 'forca', 4, 5, 8), S('Lever Seated Row', 'hiper', 3, 8, 12),
         S('Straight-Arm Pulldown', 'hiper', 3, 10, 15)];
-      db.sessions = []; db.exercises = {}; db.drafts = {}; db.settings.ankleKg = null;
+      db.sessions = []; db.exercises = {}; db.drafts = {}; db.settings.ankles = null;
       save();
       ui.tab = 'treino'; ui.dow = 4; render();
       const d = getDraft(iso, 4);
@@ -144,10 +153,16 @@ const check = (cond, msg) => { console.log(`${cond ? '✓' : '✗'} ${msg}`); if
     check(ui1.ramps[0] && ui1.ramps.slice(1).every((x) => !x), `séries de aproximação só antes do 1.º exercício de força (${ui1.ramps.map((x) => (x ? 'sim' : 'não')).join(', ')})`);
     await page.click('[data-action="finish"]');
     await page.waitForTimeout(300);
-    const after = await page.evaluate(() => ({ ankle: db.settings.ankleKg, pull: db.exercises['Pull-up'], row: db.sessions[0].entries.find((e) => e.exercise === 'Lever Seated Row') }));
+    const after = await page.evaluate(() => ({ ankle: db.settings.ankles, pull: db.exercises['Pull-up'], row: db.sessions[0].entries.find((e) => e.exercise === 'Lever Seated Row') }));
     check(dialogs.some((m) => /aquecimento/.test(m)) && after.row.sets.length === 2 && after.row.warm.length === 1, 'ao terminar pergunta pelo aquecimento e, se sim, não conta');
-    check(dialogs.filter((m) => /caneleira/.test(m)).length === 1 && after.ankle === 2.5 && after.pull.next === 2.5, `pergunta uma vez o peso de cada caneleira, guarda (${after.ankle} kg) e sugere +${after.pull.next} kg`);
+    check(dialogs.filter((m) => /caneleira/.test(m)).length === 1 && JSON.stringify(after.ankle) === '[1,2,3,4,5,6]' && after.pull.next === 1, `pergunta uma vez que caneleiras tens, guarda (${JSON.stringify(after.ankle)}) e sugere +${after.pull.next} kg`);
     await page.screenshot({ path: path.resolve(__dirname, 'progressao.png'), fullPage: false });
+    // Dados da versão anterior (peso de 1 caneleira, par fixo) → lista de caneleiras
+    const p2 = await browser.newPage();
+    await p2.addInitScript(() => { if (!sessionStorage.getItem('s')) { sessionStorage.setItem('s', '1'); localStorage.setItem('planoTreino.v2', JSON.stringify({ version: 3, settings: { ankleKg: 2.5 }, sessions: [], plans: {}, exercises: {}, drafts: {} })); } });
+    await p2.goto(APP);
+    const mig = await p2.evaluate(() => ({ ankles: db.settings.ankles, old: db.settings.ankleKg }));
+    check(JSON.stringify(mig.ankles) === '[2.5,2.5]' && mig.old === undefined, `versão anterior (caneleira de 2,5 kg) → ${JSON.stringify(mig.ankles)}`);
     if (errors.length) { console.log('Erros na página:', errors); ok = false; }
   } finally {
     await browser.close();

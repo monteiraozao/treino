@@ -30,7 +30,7 @@ Web app instalável para registar treinos no iPhone. Funciona offline e guarda t
 - **Séries de aproximação** antes do 1.º exercício de força (50% × 8, 70% × 5, 85% × 2), à parte: não contam.
 - **Aquecimento registado**: ao terminar, uma série muito mais leve que as outras (< 70%) ou RIR 4+ com poucas reps no início → pergunta se foi aquecimento; se sim, não conta.
 - **Fadiga e ordem**: o histórico guarda a posição no treino e as séries dos mesmos músculos feitas antes. Mais trabalho antes do que da última vez → peso 5–10% abaixo; mais cedo → o mesmo ou mais. Menos reps explicadas pelo contexto não contam como falha.
-- **Peso corporal** (pull-ups, dips): máximo de reps em todas as séries → 1 caneleira, depois as 2 (o peso extra fica registado); sem mais peso para pôr → descida de 4 s ou pausa em cima. A app pergunta uma vez quanto pesa cada caneleira (muda no Plano).
+- **Peso corporal** (pull-ups, dips): máximo de reps em todas as séries → caneleiras, a subir aos poucos (o total possível logo acima, normalmente +1 kg; pode combinar várias, ex. 4 + 3 kg). O peso extra fica registado. Com todas postas → descida de 4 s ou pausa em cima. A app pergunta uma vez que caneleiras tens (ex. «1-6»; muda no Plano).
 - **Remadas**: com barra (bent-over, Pendlay, Yates) e T-bar entram na Segunda e na Quinta. Só a dobradiça da anca com carga (RDL, stiff, good morning, peso morto) fica excluída.
 - **Resumo do dia** (separador Treino): ecrã compacto que cabe num print. Antes do treino mostra séries × reps, peso sugerido e RIR; depois, peso × reps @RIR de cada série, recordes e notas. «Copiar texto» (uma linha por exercício) e «Partilhar».
 
@@ -49,7 +49,7 @@ Os dados ficam no `localStorage` com a chave `planoTreino.v2`. Na primeira abert
 ## Publicar uma versão nova
 
 1. Altera os ficheiros.
-2. Sobe a versão em `sw.js` (`treino-v15` → `treino-v16`).
+2. Sobe a versão em `sw.js` (`treino-v16` → `treino-v17`).
 3. Faz commit e push para `main`. O GitHub Pages publica em 1–2 minutos.
 4. No iPhone, abre a app duas vezes (a 1.ª descarrega a versão nova, a 2.ª mostra-a).
 
