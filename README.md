@@ -32,6 +32,10 @@ Web app instalável para registar treinos no iPhone. Funciona offline e guarda t
 - **Fadiga e ordem**: o histórico guarda a posição no treino e as séries dos mesmos músculos feitas antes. Mais trabalho antes do que da última vez → peso 5–10% abaixo; mais cedo → o mesmo ou mais. Menos reps explicadas pelo contexto não contam como falha.
 - **Peso corporal** (pull-ups, dips): máximo de reps em todas as séries → caneleiras, a subir aos poucos (o total possível logo acima, normalmente +1 kg; pode combinar várias, ex. 4 + 3 kg). O peso extra fica registado. Com todas postas → descida de 4 s ou pausa em cima. A app pergunta uma vez que caneleiras tens (ex. «1-6»; muda no Plano).
 - **Remadas**: com barra (bent-over, Pendlay, Yates) e T-bar entram na Segunda e na Quinta. Só a dobradiça da anca com carga (RDL, stiff, good morning, peso morto) fica excluída.
+- **Check-in antes do treino**: sono, dores musculares e energia (3 toques). Com 2 ou mais respostas más, sugere treino ajustado: menos 1 série por exercício e RIR +1, sem baixar o peso (aceitar ou ignorar). Fica no histórico; nesse dia, menos reps não contam como falha.
+- **Dias falhados**: se ontem ficou por fazer, pergunta «treino de ontem, de hoje ou juntar os dois (versão curta)». Dias sem ginásio (no treino ou no Plano): a semana reorganiza-se e os músculos que ficavam sem treino passam para outros dias. Uma semana inteira sem treinos não conta para as 4 semanas do plano.
+- **Alívio automático**: se em 2 sessões seguidas o rendimento descer em 3 ou mais exercícios (ou RIR muito abaixo do alvo com menos reps), sugere uma semana leve (menos 1 série, pesos −10%). Só sugere. Nessa semana a progressão não mexe.
+- **Balanço do plano** (fim de cada plano e no Progresso): onde subiste, onde estagnaste, séries por músculo feitas vs planeadas, treinos feitos vs planeados, peso corporal e mobilidade, com «Copiar texto». O plano seguinte dá mais séries aos músculos que estagnaram ou ficaram abaixo das 10 séries/semana (até 3) e troca os exercícios estagnados.
 - **Resumo do dia** (separador Treino): ecrã compacto que cabe num print. Antes do treino mostra séries × reps, peso sugerido e RIR; depois, peso × reps @RIR de cada série, recordes e notas. «Copiar texto» (uma linha por exercício) e «Partilhar».
 
 ## RIR, aquecimento, alongamentos, cardio e peso
@@ -49,7 +53,7 @@ Os dados ficam no `localStorage` com a chave `planoTreino.v2`. Na primeira abert
 ## Publicar uma versão nova
 
 1. Altera os ficheiros.
-2. Sobe a versão em `sw.js` (`treino-v16` → `treino-v17`).
+2. Sobe a versão em `sw.js` (`treino-v17` → `treino-v18`).
 3. Faz commit e push para `main`. O GitHub Pages publica em 1–2 minutos.
 4. No iPhone, abre a app duas vezes (a 1.ª descarrega a versão nova, a 2.ª mostra-a).
 

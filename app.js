@@ -250,6 +250,13 @@ function freshDb() {
     flex: [],       // teste de flexibilidade mensal: [{ date, cm }]
     excluded: [],   // exercícios excluídos ("Não tenho isto no ginásio" ou "Dói-me")
     excludedWhy: {}, // porquê: { nome: 'equip' | 'dor' }
+    off: [],         // dias sem ginásio (testes, férias): ['AAAA-MM-DD']
+    overrides: {},   // treinos mudados numa semana: { 'segunda AAAA-MM-DD|dow': { slots, why: 'off'|'juntar', ... } }
+    missedAsk: {},   // resposta a «treino de ontem/hoje/juntar»: { 'AAAA-MM-DD': 'ontem'|'hoje'|'juntar' }
+    deload: null,    // semana leve ativa: { start, end }
+    deloadDismissed: null, // data da última sessão quando disse «Agora não»
+    balanceSeen: {}, // balanços de plano já vistos: { idx: true }
+    pauseFrom: isoDate(mondayOf(new Date())), // semanas sem treinos a partir daqui não contam para o plano
   };
 }
 
@@ -317,13 +324,40 @@ if (!db.rowsBack) {
 // ---------------------------------------------------------------------
 // 2. Semanas e planos
 // ---------------------------------------------------------------------
+// O contador do plano PAUSA numa semana inteira sem treinos (já passada):
+// essa semana não conta para as 4 semanas do plano.
+let weeksCache = { key: '', set: new Set(), skip: {} };
+function trainedWeeks() {
+  const key = `${db.sessions.length}|${(db.sessions[db.sessions.length - 1] || {}).date || ''}|${todayIso()}|${db.pauseFrom}|${db.settings.startDate}`;
+  if (weeksCache.key !== key) weeksCache = { key, set: new Set(db.sessions.map((x) => isoDate(mondayOf(parseDate(x.date))))), skip: {} };
+  return weeksCache;
+}
+// Semana (segunda-feira) sem nenhum treino, já passada e depois de pauseFrom?
+function isSkippedWeek(mon) {
+  const from = db.pauseFrom && db.pauseFrom > db.settings.startDate ? db.pauseFrom : db.settings.startDate;
+  return mon >= from && mon < isoDate(mondayOf(new Date())) && !trainedWeeks().set.has(mon);
+}
+function skippedBefore(mon) {
+  const c = trainedWeeks();
+  if (c.skip[mon] !== undefined) return c.skip[mon];
+  let n = 0;
+  for (let m = db.settings.startDate, k = 0; m < mon && k < 2000; m = addDays(m, 7), k++) if (isSkippedWeek(m)) n++;
+  return (c.skip[mon] = n);
+}
 function weekIndex(iso = todayIso()) {
-  const diff = Math.round((mondayOf(parseDate(iso)) - parseDate(db.settings.startDate)) / 864e5);
-  return Math.max(0, Math.floor(diff / 7));
+  const mon = isoDate(mondayOf(parseDate(iso)));
+  const diff = Math.round((parseDate(mon) - parseDate(db.settings.startDate)) / 864e5);
+  if (diff < 0) return 0;
+  return Math.max(0, Math.floor(diff / 7) - skippedBefore(mon));
 }
 const planIndex = (iso = todayIso()) => Math.floor(weekIndex(iso) / WEEKS_PER_PLAN);
 const weekInPlan = (iso = todayIso()) => (weekIndex(iso) % WEEKS_PER_PLAN) + 1;
-const planStart = (idx) => addDays(db.settings.startDate, idx * WEEKS_PER_PLAN * 7);
+// 1.ª segunda-feira do plano idx (saltando as semanas em pausa)
+function planStart(idx) {
+  let m = db.settings.startDate;
+  for (let k = 0; k < 3000; k++, m = addDays(m, 7)) if (!isSkippedWeek(m) && weekIndex(m) >= idx * WEEKS_PER_PLAN) return m;
+  return m;
+}
 const planNames = (plan) => (plan ? Object.values(plan.days).flat().map((s) => s.name) : []);
 
 // ---------------------------------------------------------------------
@@ -595,7 +629,7 @@ const planIsValid = (plan) => !Object.keys(planProblems(plan)).length;
 // GERADOR: escolhe exercícios para cada vaga dos moldes, sem repetir
 // nenhum exercício do plano anterior nem repetir dentro do mesmo plano.
 // Cada dia é sorteado de novo até cumprir as regras (dayProblems).
-function generateDay(dow, used, exclude, soft) {
+function generateDay(dow, used, exclude, soft, stagnant = new Set()) {
   for (let attempt = 0; attempt < 60; attempt++) {
     const taken = new Set(used);
     const slots = TEMPLATES[dow].map((t) => {
@@ -605,6 +639,7 @@ function generateDay(dow, used, exclude, soft) {
       const tries = [
         (e) => !taken.has(e.name) && !exclude.has(e.name) && !soft.has(e.name) && !painSimilar(e),
         (e) => !taken.has(e.name) && !exclude.has(e.name),
+        (e) => !taken.has(e.name) && !stagnant.has(e.name), // estagnou no plano anterior: só se não houver outro
         (e) => !taken.has(e.name),
         () => true,
       ];
@@ -644,10 +679,13 @@ function generatePlan(idx, avoid = [], keep = {}, base = null) {
     if (opts.length && opts.every((e) => exclude.has(e.name))) opts.forEach((e) => exclude.delete(e.name));
   }
   const soft = new Set(avoid); // ao "Gerar outro plano", tenta fugir também ao atual
+  // Balanço do plano anterior: troca os exercícios em que estagnou e reforça músculos
+  const prio = idx > 0 && db.plans[idx - 1] ? balancePriorities(planBalance(idx - 1)) : { groups: [], stagnant: [] };
+  const stagnant = new Set(prio.stagnant);
   for (let attempt = 0; attempt < 200; attempt++) {
     const used = new Set(Object.values(keep).flat().map((s) => s.name));
     const days = {};
-    for (const dow of [1, 2, 3, 4, 5]) days[dow] = keep[dow] || generateDay(dow, used, exclude, soft);
+    for (const dow of [1, 2, 3, 4, 5]) days[dow] = keep[dow] || generateDay(dow, used, exclude, soft, stagnant);
     const plan = { n: idx + 1, start: planStart(idx), days, createdAt: todayIso(), rules: RULES_VERSION };
     if (!planIsValid(plan)) continue; // validação final antes de mostrar
     const redo = [1, 2, 3, 4, 5].filter((d) => !keep[d]);
@@ -655,6 +693,8 @@ function generatePlan(idx, avoid = [], keep = {}, base = null) {
     plan.stretch = { ...((base && base.stretch) || {}) };
     addRoutines(plan, db.plans[idx - 1], redo);
     addDropsets(plan, db.plans[idx - 1], redo);
+    if (prio.groups.length) { const b = boostPlan(plan, prio.groups, redo); if (Object.keys(b).length) plan.boost = b; }
+    if (prio.stagnant.length) plan.swappedStagnant = prio.stagnant.filter((n) => !planNames(plan).includes(n));
     return plan;
   }
   throw new Error('Não foi possível gerar um plano válido');
@@ -960,7 +1000,15 @@ function refreshPlanRules(idx) {
 const draftStarted = (d) => (d.entries || []).some((e) => e.sets.some((s) => s.done));
 
 const isRestDay = (dow) => !TEMPLATES[dow];
-const daySlots = (dow, iso = todayIso()) => (isRestDay(dow) ? [] : getPlan(planIndex(iso)).days[dow] || []);
+// Treinos mudados só numa semana (dias sem ginásio, «juntar os dois»): ficam em db.overrides
+const ovKey = (iso, dow) => `${isoDate(mondayOf(parseDate(iso)))}|${dow}`;
+const overrideOf = (dow, iso = todayIso()) => (db.overrides || {})[ovKey(iso, dow)] || null;
+const basePlanSlots = (dow, iso = todayIso()) => (isRestDay(dow) ? [] : getPlan(planIndex(iso)).days[dow] || []);
+function daySlots(dow, iso = todayIso()) {
+  if (isRestDay(dow)) return [];
+  const o = overrideOf(dow, iso);
+  return o ? o.slots : basePlanSlots(dow, iso);
+}
 
 // Histórico por exercício (procura pelo nome, em todos os planos)
 function lastPerformance(name) {
@@ -1149,6 +1197,258 @@ function bodyweightMaxed(draft) {
   });
 }
 
+// =====================================================================
+// PLANEAMENTO: check-in, dias falhados, dias sem ginásio, semana leve e
+// balanço do plano.
+// =====================================================================
+// --- CHECK-IN antes do treino: sono, dores musculares, energia (0 = mau) ---
+const CHECKIN = [
+  { k: 'sono', label: 'Sono', opts: ['Mal', 'Ok', 'Bem'] },
+  { k: 'dores', label: 'Dores musculares', opts: ['Muitas', 'Algumas', 'Nenhumas'] },
+  { k: 'energia', label: 'Energia', opts: ['Baixa', 'Normal', 'Alta'] },
+];
+const checkinDone = (c) => !!c && CHECKIN.every((q) => c[q.k] !== undefined && c[q.k] !== null);
+// Estado mau: 2 ou mais respostas más (ex. dormi mal + energia baixa)
+const checkinBad = (c) => checkinDone(c) && CHECKIN.filter((q) => c[q.k] === 0).length >= 2;
+// RIR alvo em texto, com +1 quando o treino é ajustado
+function rirText(role, plus = 0) {
+  const r = ROLES[role] || ROLES.hiper;
+  const a = r.rirMin + plus, b = r.rirMax + plus;
+  return a === b ? rirStr(a) : `${rirStr(a)}–${rirStr(b)}`;
+}
+// Semana leve ativa nesta data?
+const isDeload = (iso = todayIso()) => !!(db.deload && iso >= db.deload.start && iso <= db.deload.end);
+// Alterações ao treino de hoje: check-in ajustado e/ou semana leve
+function draftMods(draft, iso) {
+  const deload = isDeload(iso);
+  return { minusSet: !!draft.adjust || deload, rirPlus: draft.adjust ? 1 : 0, wFactor: deload ? 0.9 : 1 };
+}
+
+// --- DIAS FALHADOS: no dia seguinte, ontem / hoje / juntar os dois (versão curta) ---
+// Treino de ontem que ficou por fazer (só de segunda a quinta; sexta → fim de semana é mobilidade)
+function missedYesterday(iso = todayIso()) {
+  const dow = parseDate(iso).getDay(), y = dow - 1;
+  if (isRestDay(dow) || isRestDay(y) || y < 1) return null;
+  const yIso = addDays(iso, -1);
+  if ((db.off || []).includes(yIso) || db.sessions.some((x) => x.date === yIso)) return null;
+  if ((db.missedAsk || {})[iso]) return null;
+  if (db.sessions.some((x) => x.date === iso) || Object.values(db.drafts).some((d) => d.date === iso && draftStarted(d))) return null;
+  if (planIndex(yIso) !== planIndex(iso) && !db.plans[planIndex(yIso)]) return null;
+  return { dow: y, iso: yIso };
+}
+// Versão curta dos dois treinos: os 3 primeiros de cada (os principais), −1 série (mín. 2), até 20 séries
+function combineDays(a, b) {
+  const out = [];
+  for (const list of [a, b]) {
+    for (const s of list.slice(0, 3)) {
+      if (out.some((x) => x.name === s.name || (movementFamily(x.name) && movementFamily(x.name) === movementFamily(s.name)))) continue;
+      out.push({ ...s, sets: Math.max(2, s.sets - 1), ...(s.drop ? {} : {}) });
+    }
+  }
+  let total = out.reduce((t, s) => t + s.sets, 0);
+  while (total > 20 && out.length) { const last = out.pop(); total -= last.sets; }
+  return sortDay(out);
+}
+function chooseMissed(choice, iso = todayIso()) {
+  const m = missedYesterday(iso);
+  db.missedAsk = { ...(db.missedAsk || {}), [iso]: choice };
+  if (!m) return null;
+  const dow = parseDate(iso).getDay();
+  if (choice === 'juntar') {
+    db.overrides[ovKey(iso, dow)] = { slots: combineDays(daySlots(m.dow, m.iso), daySlots(dow, iso)), why: 'juntar', from: m.dow };
+    for (const k of Object.keys(db.drafts)) if (db.drafts[k].date === iso && db.drafts[k].dow === dow && !draftStarted(db.drafts[k])) delete db.drafts[k];
+  }
+  save();
+  return m;
+}
+
+// --- DIAS SEM GINÁSIO: a semana reorganiza-se, com prioridade aos músculos que ficavam sem treino ---
+const LEG_GROUPS = ['Quadríceps', 'Posteriores', 'Glúteos', 'Gémeos', 'Core'];
+const mainGroup = (name) => { const c = exerciseVolume(name); return Object.keys(c).find((g) => c[g] === 1) || null; };
+function reorganizeWeek(anyIso) {
+  const mon = isoDate(mondayOf(parseDate(anyIso)));
+  for (const k of Object.keys(db.overrides)) if (k.startsWith(mon + '|') && db.overrides[k].why === 'off') delete db.overrides[k];
+  const dateOf = (d) => addDays(mon, d - 1);
+  const offDows = [1, 2, 3, 4, 5].filter((d) => (db.off || []).includes(dateOf(d)));
+  if (!offDows.length) return [];
+  const today = todayIso();
+  const doneDates = new Set(db.sessions.map((x) => x.date));
+  const remaining = [1, 2, 3, 4, 5].filter((d) => !offDows.includes(d) && dateOf(d) >= today && !doneDates.has(dateOf(d)));
+  const days = Object.fromEntries(remaining.map((d) => [d, daySlots(d, dateOf(d)).map((s) => ({ ...s }))]));
+  // Músculos já treinados esta semana (feitos) ou que ainda vão ser
+  const covered = new Set();
+  db.sessions.filter((x) => x.date >= mon && x.date <= dateOf(7)).forEach((x) => x.entries.forEach((e) => covered.add(mainGroup(e.exercise))));
+  Object.values(days).flat().forEach((s) => covered.add(mainGroup(s.name)));
+  const moved = [];
+  for (const od of offDows) {
+    for (const s of daySlots(od, dateOf(od))) {
+      const g = mainGroup(s.name);
+      if (!g || covered.has(g)) continue;
+      const legOnly = ['Gémeos', 'Core'].includes(g);
+      const prefer = remaining.filter((d) => (LEG_GROUPS.includes(g) ? LEG_DAYS.includes(d) : !LEG_DAYS.includes(d)));
+      const pool = (prefer.length ? prefer : legOnly ? [] : remaining).filter((d) =>
+        !days[d].some((x) => x.name === s.name || (movementFamily(x.name) && movementFamily(x.name) === movementFamily(s.name))));
+      if (!pool.length) continue;
+      const added = (d) => days[d].filter((x) => x.from).length;
+      const tot = (d) => days[d].reduce((t, x) => t + x.sets, 0);
+      const d = pool.sort((a, b) => added(a) - added(b) || tot(a) - tot(b))[0];
+      const ns = { ...s, id: uid(), role: s.role === 'forca' ? 'hiper' : s.role, sets: Math.min(3, s.sets), from: od, drop: undefined };
+      if (s.role === 'forca') { ns.repMin = 8; ns.repMax = 12; }
+      delete ns.drop;
+      days[d].push(ns); covered.add(g); moved.push({ name: s.name, from: od, to: d });
+      // Mantém o treino em ≤ 20 séries: tira 1 série aos exercícios do fim (sem tirar exercícios,
+      // para nenhum músculo ficar sem treino)
+      while (tot(d) > 20) {
+        const cut = [...days[d]].reverse().find((x) => !x.from && x.role !== 'forca' && x.sets > 2);
+        if (!cut) break;
+        cut.sets--;
+      }
+    }
+  }
+  for (const d of remaining) if (days[d].some((x) => x.from)) {
+    db.overrides[ovKey(dateOf(d), d)] = { slots: sortDay(days[d]), why: 'off', added: days[d].filter((x) => x.from).map((x) => ({ name: x.name, from: x.from })) };
+    for (const k of Object.keys(db.drafts)) if (db.drafts[k].date >= mon && db.drafts[k].dow === d && !draftStarted(db.drafts[k])) delete db.drafts[k];
+  }
+  return moved;
+}
+function toggleOffDay(iso) {
+  const set = new Set(db.off || []);
+  if (set.has(iso)) set.delete(iso); else set.add(iso);
+  db.off = [...set].sort();
+  const moved = reorganizeWeek(iso);
+  save();
+  return moved;
+}
+
+// --- ALÍVIO AUTOMÁTICO: 2 sessões seguidas com o rendimento a descer em ≥3 exercícios ---
+const bestE1 = (sets) => Math.max(...sets.map((x) => x.w * (1 + x.r / 30)));
+function sessionDeclines(i) {
+  const s = db.sessions[i];
+  let n = 0;
+  for (const e of s.entries) {
+    let prev = null;
+    for (let j = i - 1; j >= 0 && !prev; j--) {
+      const ps = db.sessions[j];
+      if (ps.deload) continue;
+      prev = ps.entries.find((x) => x.exercise === e.exercise) || null;
+    }
+    if (!prev || !prev.sets.length || !e.sets.length) continue;
+    if (e.prior !== undefined && prev.prior !== undefined && e.prior - prev.prior >= CTX_GAP) continue; // fadiga do contexto
+    const tgt = ROLES[e.role] || ROLES.hiper;
+    const p0 = bestE1(prev.sets), p1 = bestE1(e.sets);
+    const reps = (l) => l.reduce((t, x) => t + x.r, 0);
+    const rirs = e.sets.map((x) => x.rir).filter(hasRir);
+    const lowRir = rirs.length && Math.min(...rirs) <= tgt.rirMin - 2 && reps(e.sets) < reps(prev.sets);
+    if ((p0 > 0 && p1 < p0 * 0.97) || lowRir) n++;
+  }
+  return n;
+}
+// Sugere uma semana leve? Só sugere (não obriga); «Agora não» espera por 2 sessões novas.
+function deloadSuggested() {
+  if (isDeload() || (db.deload && db.deload.end >= addDays(todayIso(), -7))) return false;
+  const idx = db.sessions.map((x, i) => i).filter((i) => !db.sessions[i].deload && !(db.sessions[i].checkin && db.sessions[i].checkin.bad));
+  const last2 = idx.slice(-2);
+  if (last2.length < 2) return false;
+  if (db.deloadDismissed && db.sessions[last2[0]].date <= db.deloadDismissed) return false;
+  return last2.every((i) => sessionDeclines(i) >= 3);
+}
+function startDeload() {
+  const start = todayIso();
+  db.deload = { start, end: addDays(start, 6) };
+  for (const k of Object.keys(db.drafts)) if (!draftStarted(db.drafts[k])) delete db.drafts[k]; // refaz com −1 série e −10%
+  save();
+}
+
+// --- BALANÇO DO PLANO (4 semanas) ---
+function planRange(idx) { return { start: planStart(idx), end: planStart(idx + 1) }; }
+function planBalance(idx) {
+  const plan = db.plans[idx];
+  if (!plan) return null;
+  const { start, end } = planRange(idx);
+  const today = todayIso();
+  const sessions = db.sessions.filter((x) => x.plan === idx + 1);
+  const until = end <= today ? end : addDays(today, 1);
+  const weeks = Math.max(1, Math.min(WEEKS_PER_PLAN, Math.ceil(Math.round((parseDate(until) - parseDate(start)) / 864e5) / 7)));
+  // Exercícios: subi (quanto) / estagnei
+  const byEx = {};
+  for (const x of sessions) for (const e of x.entries) {
+    if (x.deload || !e.sets.length) continue;
+    (byEx[e.exercise] ||= []).push({ date: x.date, e1: bestE1(e.sets), w: Math.max(...e.sets.map((y) => y.w)), r: Math.max(...e.sets.map((y) => y.r)) });
+  }
+  const up = [], flat = [];
+  for (const [name, list] of Object.entries(byEx)) {
+    if (list.length < 2) continue;
+    const a = list[0], b = list[list.length - 1];
+    if (b.e1 > a.e1 * 1.01) up.push({ name, dw: Math.round((b.w - a.w) * 100) / 100, dr: b.r - a.r, from: a.w, to: b.w });
+    else flat.push({ name, w: b.w, times: list.length });
+  }
+  // Séries por músculo: feitas vs planeadas
+  const planned = weeklyVolume(plan);
+  const done = Object.fromEntries(Object.keys(VOL_GROUPS).map((g) => [g, 0]));
+  for (const x of sessions) for (const e of x.entries) for (const [g, c] of Object.entries(exerciseVolume(e.exercise))) done[g] += c * e.sets.length;
+  const muscles = Object.keys(VOL_GROUPS).map((g) => ({ g, done: Math.round(done[g] * 10) / 10, planned: Math.round(planned[g] * weeks * 10) / 10, perWeek: Math.round((done[g] / weeks) * 10) / 10 }));
+  // Treinos feitos vs planeados (sem os dias sem ginásio)
+  const offIn = (db.off || []).filter((d) => d >= start && d < until && !isRestDay(parseDate(d).getDay())).length;
+  const workouts = { done: sessions.length, planned: Math.max(0, weeks * 5 - offIn) };
+  // Peso corporal e mobilidade
+  const bw = (db.bodyweight || []).filter((x) => x.date >= start && x.date < end);
+  const body = bw.length ? { from: bw[0].kg, to: bw[bw.length - 1].kg, diff: Math.round((bw[bw.length - 1].kg - bw[0].kg) * 10) / 10 } : null;
+  const mob = [...mobilityDates()].filter((d) => d >= start && d < until).length;
+  const days = Math.max(1, Math.round((parseDate(until) - parseDate(start)) / 864e5));
+  return { idx, n: idx + 1, start, end, weeks, up: up.sort((a, b) => b.dw - a.dw), flat, muscles, workouts, body, mobility: { days: mob, of: days }, finished: end <= today };
+}
+// Músculos a reforçar no plano seguinte: estagnaram ou ficaram abaixo das 10 séries/semana
+function balancePriorities(bal) {
+  if (!bal || !bal.workouts.done) return { groups: [], stagnant: [] };
+  // 1.º os músculos dos exercícios estagnados, depois os mais abaixo das 10 séries/semana; no máx. 3
+  const groups = [];
+  bal.flat.forEach((f) => { const g = mainGroup(f.name); if (g && !groups.includes(g)) groups.push(g); });
+  bal.muscles.filter((m) => m.perWeek < volMin(m.g) && m.planned > 0 && !groups.includes(m.g))
+    .sort((a, b) => a.perWeek / volMin(a.g) - b.perWeek / volMin(b.g)).forEach((m) => groups.push(m.g));
+  return { groups: groups.slice(0, 3), stagnant: bal.flat.map((f) => f.name) };
+}
+// Dá mais séries a esses músculos (até +2 por músculo), sem quebrar as regras
+function boostPlan(plan, groups, dows = [1, 2, 3, 4, 5]) {
+  const boosted = {};
+  for (const g of groups) {
+    for (let k = 0; k < 2; k++) {
+      const cands = dows.flatMap((d) => plan.days[d].map((s, i) => ({ d, i, s })))
+        .filter(({ s }) => s.role !== 'forca' && s.sets < 4 && (exerciseVolume(s.name)[g] || 0) === 1)
+        .sort((a, b) => a.s.sets - b.s.sets);
+      // +1 série; se o treino passar das 18, tira 1 série a um exercício de um músculo que não é prioridade
+      const ok = cands.find(({ d, i }) => {
+        const day = plan.days[d];
+        day[i].sets++;
+        if (planIsValid(plan)) return true;
+        const givers = day.map((x, j) => ({ x, j })).filter(({ x, j }) => j !== i && x.role !== 'forca' && x.sets > 2 && !groups.includes(mainGroup(x.name)))
+          .sort((a, b) => b.x.sets - a.x.sets);
+        for (const { x } of givers) {
+          x.sets--;
+          if (planIsValid(plan)) return true;
+          x.sets++;
+        }
+        day[i].sets--;
+        return false;
+      });
+      if (!ok) break;
+      boosted[g] = (boosted[g] || 0) + 1;
+    }
+  }
+  return boosted;
+}
+function balanceText(b) {
+  const L = [`Balanço do plano ${b.n} (${fmtDate(b.start)} – ${fmtDate(addDays(b.end, -1))}, ${b.weeks} ${b.weeks === 1 ? 'semana' : 'semanas'})`];
+  L.push(`Treinos: ${b.workouts.done} de ${b.workouts.planned}`);
+  L.push(`Subi: ${b.up.length ? b.up.map((u) => `${u.name} ${u.dw > 0 ? `+${fmtKg(u.dw)} kg` : `+${u.dr} reps`} (${fmtKg(u.from)}→${fmtKg(u.to)} kg)`).join('; ') : 'nada ainda'}`);
+  L.push(`Estagnei: ${b.flat.length ? b.flat.map((f) => `${f.name} (${fmtKg(f.w)} kg)`).join('; ') : 'nada'}`);
+  L.push(`Séries por músculo (feitas/planeadas): ${b.muscles.filter((m) => m.planned || m.done).map((m) => `${m.g} ${fmtKg(m.done)}/${fmtKg(m.planned)}`).join(', ')}`);
+  L.push(`Peso corporal: ${b.body ? `${fmtKg(b.body.from)} → ${fmtKg(b.body.to)} kg (${b.body.diff >= 0 ? '+' : ''}${fmtKg(b.body.diff)} kg)` : 'sem registos'}`);
+  L.push(`Mobilidade: ${b.mobility.days} de ${b.mobility.of} dias`);
+  const pr = balancePriorities(b);
+  if (pr.groups.length) L.push(`Próximo plano: mais séries para ${pr.groups.join(', ')}${pr.stagnant.length ? `; troca ${pr.stagnant.join(', ')}` : ''}`);
+  return L.join('\n');
+}
+
 // Sequência de semanas seguidas com pelo menos um treino
 function weekStreak() {
   const weeks = new Set(db.sessions.map((s) => isoDate(mondayOf(parseDate(s.date)))));
@@ -1169,22 +1469,30 @@ function getDraft(iso, dow) {
   const draft = db.drafts[key] || { date: iso, dow, entries: [] };
   const slots = daySlots(dow, iso);
   const names = slots.map((s) => s.name);
+  const mod = draftMods(draft, iso); // check-in ajustado (−1 série, RIR +1) ou semana leve (−1 série, −10%)
   draft.entries = slots.map((slot, i) => {
     // Dropset só a partir da 2.ª vez (sem histórico de peso não há pesos para calcular)
     const dropToday = slot.drop && hasWeightHistory(slot.name);
+    const nSets = mod.minusSet ? Math.max(1, slot.sets - 1) : slot.sets;
     const ex = draft.entries.find((e) => e.slotId === slot.id && e.exercise === slot.name);
-    if (ex && ex.sets.length === slot.sets) {
+    if (ex) {
+      // Ajusta o número de séries sem perder o que já foi escrito
+      while (ex.sets.length > nSets && !ex.sets[ex.sets.length - 1].done) ex.sets.pop();
+      while (ex.sets.length < nSets) ex.sets.push({ w: (ex.sets[0] || {}).w || '', r: '', rir: null, done: false });
       if (dropToday && !ex.drops) ex.drops = newDrops();
       if (!dropToday) delete ex.drops;
+      ex.rirPlus = mod.rirPlus;
       return ex;
     }
     // Peso sugerido conforme o contexto (o que vem antes no treino de hoje)
     const sug = contextSuggestion(slot.name, priorSets(names, i, (j) => slots[j].sets));
-    const startW = sug.w ?? '';
+    let startW = sug.w ?? '';
+    if (startW !== '' && mod.wFactor !== 1 && startW > 0) startW = roundEquip(slot.name, startW * mod.wFactor);
     return {
-      slotId: slot.id, exercise: slot.name,
-      sets: Array.from({ length: slot.sets }, () => ({ w: startW === '' ? '' : kgStr(startW), r: '', rir: null, done: false })),
+      slotId: slot.id, exercise: slot.name, rirPlus: mod.rirPlus,
+      sets: Array.from({ length: nSets }, () => ({ w: startW === '' ? '' : kgStr(startW), r: '', rir: null, done: false })),
       ...(sug.note ? { ctxNote: sug.note } : {}),
+      ...(mod.wFactor !== 1 ? { deloadNote: true } : {}),
       ...(dropToday ? { drops: newDrops() } : {}),
     };
   });
@@ -1203,6 +1511,9 @@ function finishWorkout(draft) {
   const slots = daySlots(draft.dow, draft.date);
   const inc = num(db.settings.increment) || 2.5;
   const changes = [], prs = [], entries = [];
+  const badDay = !!(draft.checkin && checkinBad(draft.checkin)); // check-in mau: falhas não contam
+  const adjusted = !!draft.adjust;                              // aceitou o treino ajustado (−1 série, RIR +1)
+  const deloadDay = isDeload(draft.date);                       // semana leve: a progressão não mexe
 
   // Contexto: posição no treino e séries dos mesmos músculos feitas antes
   const names = draft.entries.map((e) => e.exercise);
@@ -1235,7 +1546,9 @@ function finishWorkout(draft) {
 
     // Progressão (com RIR)
     const st = (db.exercises[e.exercise] ||= { below: 0 });
-    const tgt = ROLES[e.role] || ROLES.hiper;
+    if (deloadDay) { e.next = st.next; continue; } // semana leve: não mexe na progressão
+    const tgt0 = ROLES[e.role] || ROLES.hiper;
+    const tgt = adjusted ? { ...tgt0, rirMin: tgt0.rirMin + 1, rirMax: tgt0.rirMax + 1, rir: rirText(e.role, 1) } : tgt0;
     const rirs = e.sets.map((s) => s.rir).filter(hasRir);
     const easy = rirs.length > 0 && Math.min(...rirs) > tgt.rirMax; // sobrou mais do que o alvo em todas as séries registadas
     const allMax = e.sets.length >= e.planned && e.sets.every((s) => s.r >= e.repMax);
@@ -1270,6 +1583,10 @@ function finishWorkout(draft) {
         ? { type: 'up', text: `Máximo de reps e ainda sobrava (RIR acima de ${tgt.rir}). Sobe mais: ${fmtKg(st.next)} kg (+${fmtKg(step)}).` }
         : { type: 'up', text: `Chegaste ao máximo (${e.repMax} reps) em todas as séries. Sobe para ${fmtKg(st.next)} kg.` };
       changes.push(`↑ ${e.exercise}: ${fmtKg(st.next)} kg${easy ? ' (subida maior)' : ''}`);
+    } else if ((failedLow || anyBelow) && badDay && !fatigued) {
+      // Check-in mau (sono/dores/energia): não conta como falha
+      st.next = w;
+      st.hint = { type: 'warn', text: `Ficaste abaixo de ${e.repMin} reps num dia de check-in mau (sono, dores ou energia). Não conta como falha: mantém ${fmtKg(w)} kg.` };
     } else if ((failedLow || anyBelow) && fatigued) {
       // Descida explicada pela fadiga do contexto: não conta como falha, não baixa 10%
       st.next = w;
@@ -1293,6 +1610,9 @@ function finishWorkout(draft) {
   }
 
   const session = {
+    ...(draft.checkin ? { checkin: { ...draft.checkin, bad: badDay, adjusted } } : {}),
+    ...(deloadDay ? { deload: true } : {}),
+    ...(overrideOf(draft.dow, draft.date) ? { changed: overrideOf(draft.dow, draft.date).why } : {}),
     id: uid(), date: draft.date, dow: draft.dow, dayName: DAY_NAMES[draft.dow],
     plan: planIndex(draft.date) + 1, week: weekInPlan(draft.date), entries, changes, prs,
     warmup: (draft.warmup || []).filter(Boolean).length,
@@ -1412,6 +1732,73 @@ function estimateMinutes(slots) {
 // =====================================================================
 // SEPARADOR "TREINO"
 // =====================================================================
+// Avisos no topo do Treino: semana leve, balanço do plano e treino de ontem por fazer
+function planBanners(dow, todayDow) {
+  const out = [];
+  if (isDeload()) {
+    out.push(`<div class="card plan-banner"><b>🌿 Semana leve</b> até ${fmtDate(db.deload.end, true)}: menos 1 série por exercício e pesos −10%.
+      <div class="row" style="margin-top:8px"><button class="btn btn-sm" data-action="deload-stop">Terminar semana leve</button></div></div>`);
+  } else if (deloadSuggested()) {
+    out.push(`<div class="card plan-banner warn"><b>Rendimento a descer</b> em 2 treinos seguidos (3 ou mais exercícios abaixo da vez anterior). Sugestão: uma <b>semana mais leve</b>, com menos 1 série por exercício e pesos −10%. É só uma sugestão.
+      <div class="row" style="margin-top:8px"><button class="btn btn-sm btn-primary" data-action="deload-start">Fazer semana leve</button><button class="btn btn-sm" data-action="deload-no">Agora não</button></div></div>`);
+  }
+  const bi = balanceDue();
+  if (bi !== null) out.push(`<div class="card plan-banner"><b>📊 Balanço do plano ${bi + 1}</b>: o que subiu, o que estagnou e o que muda no próximo plano.
+      <div class="row" style="margin-top:8px"><button class="btn btn-sm btn-primary" data-action="balance" data-idx="${bi}">Ver balanço</button></div></div>`);
+  const m = dow === todayDow ? missedYesterday() : null;
+  if (m) out.push(`<div class="card plan-banner"><b>Ontem (${DIAS[m.dow]} · ${DAY_NAMES[m.dow]}) ficou por fazer.</b> O que fazes hoje?
+      <div class="day-grid" style="margin-top:8px">
+        <button class="btn btn-sm" data-action="missed" data-c="ontem">Treino de ontem</button>
+        <button class="btn btn-sm" data-action="missed" data-c="hoje">Treino de hoje</button>
+        <button class="btn btn-sm btn-primary" data-action="missed" data-c="juntar">Juntar os dois (curto)</button>
+      </div></div>`);
+  return out.join('');
+}
+// Balanço a mostrar: o plano acabou (ou está na última semana, de sexta em diante) e ainda não foi visto
+function balanceDue() {
+  const idx = planIndex(), w = weekInPlan(), wd = new Date().getDay();
+  if (w === WEEKS_PER_PLAN && (wd >= 5 || wd === 0) && !db.balanceSeen[idx] && db.sessions.some((x) => x.plan === idx + 1)) return idx;
+  if (idx > 0 && !db.balanceSeen[idx - 1] && db.sessions.some((x) => x.plan === idx)) return idx - 1;
+  return null;
+}
+function overrideNote(dow, iso) {
+  const o = overrideOf(dow, iso);
+  if (!o) return '';
+  if (o.why === 'juntar') return `<div class="hint hint-ctx">Versão curta de ${DIAS[o.from]} + ${DIAS[dow]} (os exercícios principais dos dois, menos 1 série). <button class="link" data-action="unjoin">Desfazer</button></div>`;
+  return `<div class="hint hint-ctx">Semana reorganizada (dia sem ginásio): entra ${o.added.map((a) => `${esc(a.name)} (de ${DIAS[a.from]})`).join(', ')}.</div>`;
+}
+function offCard(dow, iso) {
+  const mon = isoDate(mondayOf(parseDate(iso)));
+  const moved = Object.entries(db.overrides).filter(([k, o]) => k.startsWith(mon + '|') && o.why === 'off')
+    .flatMap(([k, o]) => o.added.filter((a) => a.from === dow).map((a) => `${esc(a.name)} → ${DIAS[Number(k.split('|')[1])]}`));
+  return `<div class="card rest-box"><div class="big">🌙</div><h2>Sem ginásio</h2>
+    <p class="muted">${DIAS[dow]}, ${fmtDate(iso)}. ${moved.length ? 'Os músculos que ficavam sem treino esta semana passaram para outros dias:' : 'Os músculos deste dia já são treinados noutros dias da semana.'}</p>
+    ${moved.length ? `<ul class="pr-list" style="text-align:left">${moved.map((x) => `<li>${x}</li>`).join('')}</ul>` : ''}
+    <button class="btn" data-action="off-day" data-iso="${iso}">Afinal vou treinar</button></div>`;
+}
+// Check-in antes do treino: 3 perguntas rápidas
+function checkinCard(draft) {
+  const c = draft.checkin || {};
+  if (!checkinDone(c)) {
+    return `<div class="card checkin"><h3 style="margin:0 0 6px">Como estás hoje?</h3>
+      ${CHECKIN.map((q) => `<div class="ck-row"><span>${q.label}</span><div class="seg">${q.opts.map((o, v) =>
+        `<button class="${c[q.k] === v ? 'active' : ''}" data-action="checkin" data-k="${q.k}" data-v="${v}">${o}</button>`).join('')}</div></div>`).join('')}
+    </div>`;
+  }
+  const txt = CHECKIN.map((q) => `${q.label.split(' ')[0]} ${q.opts[c[q.k]].toLowerCase()}`).join(' · ');
+  const bad = checkinBad(c);
+  let extra = '';
+  if (bad && draft.adjust === undefined) {
+    extra = `<p style="margin:8px 0 0">Hoje o corpo não está no melhor. Sugestão: <b>treino ajustado</b>, com menos 1 série por exercício e RIR +1 (pára mais longe da falha), <b>sem baixar o peso</b>.</p>
+      <div class="row" style="margin-top:8px"><button class="btn btn-sm btn-primary" data-action="adjust" data-v="1">Aceitar</button><button class="btn btn-sm" data-action="adjust" data-v="0">Ignorar</button></div>`;
+  } else if (draft.adjust) {
+    extra = '<p style="margin:6px 0 0"><b>Treino ajustado:</b> menos 1 série por exercício e RIR +1, mesmo peso. <button class="link" data-action="adjust" data-v="0">Voltar ao normal</button></p>';
+  } else if (bad) {
+    extra = '<p class="small muted" style="margin:6px 0 0">Treino normal. Se ficares abaixo das reps hoje, não conta como falha.</p>';
+  }
+  return `<div class="card checkin ${bad ? 'bad' : ''}"><div class="row"><span class="small">Check-in: ${txt}</span><span class="spacer"></span><button class="link" data-action="checkin-reset">mudar</button></div>${extra}</div>`;
+}
+
 function renderTreino() {
   const iso = todayIso();
   const todayDow = new Date().getDay();
@@ -1437,6 +1824,9 @@ function renderTreino() {
     return;
   }
 
+  const dayIso = dateOfDow(dow);
+  const banners = planBanners(dow, todayDow);
+  if ((db.off || []).includes(dayIso)) { view.innerHTML = `<div class="chips">${chips}</div>${banners}${offCard(dow, dayIso)}`; return; }
   const slots = daySlots(dow, iso);
   const { prim, sec } = dayMuscles(slots);
   const totalSets = slots.reduce((t, s) => t + s.sets, 0);
@@ -1456,7 +1846,7 @@ function renderTreino() {
 
   const doneToday = db.sessions.find((s) => s.date === iso && s.dow === dow);
   if (doneToday && !db.drafts[draftKey(iso, dow)]) {
-    view.innerHTML = `<div class="chips">${chips}</div>${summaryCard(doneToday)}
+    view.innerHTML = `<div class="chips">${chips}</div>${banners}${summaryCard(doneToday)}
       <button class="btn btn-primary btn-block" data-action="summary">📋 Resumo do dia</button>
       <button class="btn btn-block" data-action="redo">Registar este treino outra vez</button>`;
     return;
@@ -1464,13 +1854,14 @@ function renderTreino() {
 
   const draft = getDraft(iso, dow);
   const plan = getPlan(planIndex(iso));
-  view.innerHTML = `<div class="chips">${chips}</div>${todayCard}
+  view.innerHTML = `<div class="chips">${chips}</div>${banners}${overrideNote(dow, iso)}${checkinCard(draft)}${todayCard}
     <button class="btn btn-block sum-open" data-action="summary">📋 Resumo do dia</button>
     ${warmupCard(plan.warmup[dow] || [], draft)}
     ${slots.map((slot, i) => exerciseCard(slot, draft.entries[i], i === firstStrengthIndex(slots) ? draft : null)).join('')}
     ${stretchCard(plan.stretch[dow] || [], draft)}
     ${CARDIO_DAYS.includes(dow) ? cardioCard(draft) : ''}
     <button class="btn btn-primary btn-block" data-action="finish">Terminar treino</button>
+    ${draftStarted(draft) ? '' : `<button class="btn btn-ghost btn-block" data-action="off-day" data-iso="${dayIso}">🚫 Sem ginásio neste dia (${DIAS[dow].toLowerCase()})</button>`}
     <p class="small muted" style="text-align:center">Tudo o que escreves fica guardado automaticamente.</p>`;
 }
 
@@ -1666,7 +2057,7 @@ function exerciseCard(slot, entry, rampDraft = null) {
     <div class="ex-top">
       ${ex.img ? `<button class="thumb" data-action="flip-img" data-name="${esc(slot.name)}" aria-label="Ver posição inicial/final"><img src="${imgUrl(ex, frame)}" alt="" loading="lazy" onerror="this.parentNode.style.display='none'"></button>` : ''}
       <div class="ex-info">
-        <div class="badges"><span class="role ${ROLES[slot.role].cls}">${ROLES[slot.role].label}</span><span class="tag tag-rir">RIR ${tgt.rir}</span>${entry.drops ? '<span class="tag tag-drop">Dropset</span>' : ''}${ex.equip ? `<span class="tag">${ex.equip}</span>` : ''}</div>
+        <div class="badges"><span class="role ${ROLES[slot.role].cls}">${ROLES[slot.role].label}</span><span class="tag tag-rir">RIR ${rirText(slot.role, entry.rirPlus || 0)}</span>${entry.drops ? '<span class="tag tag-drop">Dropset</span>' : ''}${ex.equip ? `<span class="tag">${ex.equip}</span>` : ''}</div>
         <h3>${esc(slot.name)}</h3>
         <p class="ex-meta">${slot.sets} × ${slot.repMin}–${slot.repMax} ${repUnit(slot.name)} · descanso ${fmtSec(rest)}${last ? '' : ' · primeira vez'}${entry.drops ? '<br>Última série + dropset' : slot.role === 'volume' ? '<br>Última série perto da falha' : ''}</p>
       </div>
@@ -1674,6 +2065,7 @@ function exerciseCard(slot, entry, rampDraft = null) {
     ${tempoBlock(slot.name, slot.role)}
     ${st.hint ? `<div class="hint hint-${st.hint.type}">${esc(st.hint.text)}</div>` : ''}
     ${entry.ctxNote ? `<div class="hint hint-ctx">${esc(entry.ctxNote)}</div>` : ''}
+    ${entry.deloadNote ? '<div class="hint hint-ctx">Semana leve: peso −10% e menos 1 série.</div>' : ''}
     ${isBodyweight(slot.name) && num(entry.sets[0].w) > 0 ? `<div class="hint hint-ctx">Peso = peso extra das caneleiras (${fmtKg(num(entry.sets[0].w))} kg).</div>` : ''}
     ${st.slow && isBodyweight(slot.name) ? '<div class="hint hint-up">Sem mais peso para pôr: descida em 4 s ou pausa de 1–2 s em cima em todas as reps.</div>' : ''}
     ${slot.drop && !entry.drops ? '<div class="drop-note">Dropset <b>a partir da 2.ª vez</b>: hoje ainda não há pesos teus para calcular os drops. Faz a última série normal.</div>' : ''}
@@ -1733,6 +2125,12 @@ function refreshDropHints(card, slot, entry) {
 // =====================================================================
 // SEPARADOR "PROGRESSO"
 // =====================================================================
+function balanceListCard() {
+  const idxs = Object.keys(db.plans).map(Number).filter((k) => db.sessions.some((x) => x.plan === k + 1)).sort((a, b) => b - a);
+  if (!idxs.length) return '';
+  return `<div class="card"><h2>📊 Balanço dos planos</h2><div class="day-grid">${idxs.map((k) =>
+    `<button class="btn btn-sm" data-action="balance" data-idx="${k}">Plano ${k + 1}${k === planIndex() ? ' (atual)' : ''}</button>`).join('')}</div></div>`;
+}
 function renderProgresso() {
   setHeader('Progresso', `${db.sessions.length} treinos registados`);
   const view = $('#view-progresso');
@@ -1765,6 +2163,7 @@ function renderProgresso() {
         <div class="stat"><b>${totalSets}</b><span>séries</span></div>
       </div>
     </div>
+    ${balanceListCard()}
     ${flexDue() ? flexCard() : ''}
     ${mobilityCard()}
     ${flexDue() ? '' : flexCard()}
@@ -1941,6 +2340,17 @@ function volumeCard(plan) {
   </div>`;
 }
 
+function offDaysCard(plan) {
+  const list = (db.off || []).filter((d) => d >= addDays(todayIso(), -7));
+  const boost = plan.boost ? Object.entries(plan.boost).map(([g, n]) => `${g} +${n}`).join(', ') : '';
+  return `<div class="card">
+    <h2>Dias sem ginásio</h2>
+    <p class="small muted" style="margin-top:0">Testes, férias… A semana reorganiza-se: os músculos que ficavam sem treino passam para os outros dias. Uma semana inteira sem treinos não conta para as 4 semanas do plano.</p>
+    <div class="row"><input type="date" id="off-date" min="${todayIso()}"><button class="btn btn-sm" data-action="off-add">Marcar</button></div>
+    ${list.length ? `<ul class="pr-list">${list.map((d) => `<li>${fmtDate(d, true)} <button class="link" data-action="off-del" data-iso="${d}">tirar</button></li>`).join('')}</ul>` : ''}
+    ${boost || (plan.swappedStagnant || []).length ? `<p class="small" style="margin:10px 0 0"><b>Do balanço do plano anterior:</b> ${boost ? `mais séries para ${boost}.` : ''} ${(plan.swappedStagnant || []).length ? `Trocados (estagnaste): ${plan.swappedStagnant.map(esc).join(', ')}.` : ''}</p>` : ''}
+  </div>`;
+}
 function excludedCard() {
   const list = (db.excluded || []).filter((n) => LIB[n]).sort((a, b) => a.localeCompare(b));
   const items = list.map((n) => {
@@ -2028,6 +2438,7 @@ function renderPlano() {
         <p class="small muted">Imagens: free-exercise-db (domínio público).</p>${lib}</details>
     </div>
     ${volumeCard(plan)}
+    ${offDaysCard(plan)}
     ${excludedCard()}
     <div class="card">
       <h2>Backup</h2>
@@ -2147,7 +2558,7 @@ function daySummary(dow, iso = todayIso()) {
     const w = num((en.sets[0] || {}).w);
     const bw = isBodyweight(slot.name);
     const kg = bw ? (w > 0 ? `corpo +${fmtKg(w)} kg` : 'peso do corpo') : w ? `${fmtKg(w)} kg` : '1.ª vez';
-    return { name: slot.name, target: `${slot.sets}×${slot.repMin}–${slot.repMax}${repUnit(slot.name) === 's' ? ' s' : ''}`, kg, rir: `RIR ${ROLES[slot.role].rir}`, drop: !!en.drops };
+    return { name: slot.name, target: `${slot.sets}×${slot.repMin}–${slot.repMax}${repUnit(slot.name) === 's' ? ' s' : ''}`, kg, rir: `RIR ${rirText(slot.role, en.rirPlus || 0)}`, drop: !!en.drops };
   });
   return { ...head, done: false, rows };
 }
@@ -2195,6 +2606,36 @@ async function copyText(text) {
   let ok = false; try { ok = document.execCommand('copy'); } catch (e) { ok = false; }
   t.remove();
   return ok;
+}
+
+// Ecrã de balanço do plano (também com «Copiar texto»)
+function openBalance(idx) {
+  const b = planBalance(idx);
+  if (!b) return toast('Sem dados deste plano');
+  db.balanceSeen = { ...(db.balanceSeen || {}), [idx]: true }; save();
+  const pr = balancePriorities(b);
+  const mus = b.muscles.filter((m) => m.planned || m.done).map((m) => {
+    const pct = m.planned ? Math.min(100, Math.round((m.done / m.planned) * 100)) : 100;
+    return `<div class="bal-m"><span>${m.g}</span><div class="bal-bar"><i style="width:${pct}%"></i></div><span class="small">${fmtKg(m.done)}/${fmtKg(m.planned)}</span></div>`;
+  }).join('');
+  $('#modal-body').innerHTML = `
+    <div class="summary balance">
+      <div class="row"><div><h2 style="margin:0">Balanço do plano ${b.n}</h2>
+        <p class="small muted" style="margin:2px 0 0">${fmtDate(b.start)} – ${fmtDate(addDays(b.end, -1))} · ${b.weeks} ${b.weeks === 1 ? 'semana' : 'semanas'}${b.finished ? '' : ' (até hoje)'}</p></div>
+        <span class="spacer"></span><button class="btn btn-sm" data-close>Fechar</button></div>
+      <div class="stats" style="margin:10px 0 4px">
+        <div class="stat"><b>${b.workouts.done}/${b.workouts.planned}</b><span>treinos</span></div>
+        <div class="stat"><b>${b.body ? `${b.body.diff >= 0 ? '+' : ''}${fmtKg(b.body.diff)} kg` : '—'}</b><span>peso corporal</span></div>
+        <div class="stat"><b>${b.mobility.days}/${b.mobility.of}</b><span>dias mobilidade</span></div>
+      </div>
+      <div class="sum-sec"><b>📈 Subi</b><br>${b.up.length ? b.up.map((u) => `${esc(u.name)}: ${u.dw > 0 ? `+${fmtKg(u.dw)} kg` : `+${u.dr} reps`} <span class="muted">(${fmtKg(u.from)} → ${fmtKg(u.to)} kg)</span>`).join('<br>') : '<span class="muted">Ainda nada.</span>'}</div>
+      <div class="sum-sec"><b>➖ Estagnei</b><br>${b.flat.length ? b.flat.map((f) => `${esc(f.name)} <span class="muted">(${fmtKg(f.w)} kg, ${f.times}×)</span>`).join('<br>') : '<span class="muted">Nada.</span>'}</div>
+      <div class="sum-sec"><b>Séries por músculo</b> <span class="muted small">feitas / planeadas</span>${mus}</div>
+      ${pr.groups.length || pr.stagnant.length ? `<div class="sum-sec"><b>No próximo plano</b><br>${pr.groups.length ? `Mais séries para ${pr.groups.join(', ')}.` : ''} ${pr.stagnant.length ? `Troca ${pr.stagnant.map(esc).join(', ')}.` : ''}</div>` : ''}
+      <div class="row sum-btns"><button class="btn btn-primary" data-action="sum-copy">Copiar texto</button><button class="btn" data-action="sum-share">Partilhar</button></div>
+    </div>`;
+  $('#modal-body').dataset.text = balanceText(b);
+  $('#modal').hidden = false;
 }
 
 function openPlates(name) {
@@ -2292,6 +2733,44 @@ main.addEventListener('click', (ev) => {
   }
 
   if (a === 'summary') { openSummary(ui.dow); return; }
+  if (a === 'checkin') {
+    const d = getDraft(iso, ui.dow);
+    d.checkin = { ...(d.checkin || {}), [el.dataset.k]: Number(el.dataset.v) };
+    if (checkinDone(d.checkin) && !checkinBad(d.checkin) && d.adjust) d.adjust = false;
+    save(); render(); return;
+  }
+  if (a === 'checkin-reset') { const d = getDraft(iso, ui.dow); d.checkin = {}; delete d.adjust; save(); render(); return; }
+  if (a === 'adjust') {
+    const d = getDraft(iso, ui.dow); d.adjust = el.dataset.v === '1';
+    save(); render(); toast(d.adjust ? 'Treino ajustado: −1 série, RIR +1' : 'Treino normal'); return;
+  }
+  if (a === 'missed') {
+    const c = el.dataset.c, m = chooseMissed(c);
+    if (c === 'ontem' && m) ui.dow = m.dow;
+    render(); window.scrollTo(0, 0);
+    toast(c === 'juntar' ? 'Versão curta dos dois treinos ✨' : c === 'ontem' ? `Treino de ${DIAS[m ? m.dow : ui.dow].toLowerCase()}` : 'Treino de hoje');
+    return;
+  }
+  if (a === 'unjoin') { delete db.overrides[ovKey(iso, ui.dow)]; for (const k of Object.keys(db.drafts)) if (db.drafts[k].date === iso && db.drafts[k].dow === ui.dow && !draftStarted(db.drafts[k])) delete db.drafts[k]; save(); render(); return; }
+  if (a === 'off-day') {
+    const d = el.dataset.iso, was = (db.off || []).includes(d);
+    if (!was && !confirm(`Sem ginásio a ${fmtDate(d, true)}?\n\nA semana é reorganizada: os músculos que ficavam sem treino passam para os outros dias.`)) return;
+    const moved = toggleOffDay(d);
+    render();
+    toast(was ? 'Dia de treino outra vez' : moved.length ? `Reorganizado: ${moved.map((x) => x.name).join(', ')}` : 'Dia sem ginásio marcado');
+    return;
+  }
+  if (a === 'deload-start') { startDeload(); render(); toast('Semana leve: −1 série e −10% 🌿'); return; }
+  if (a === 'deload-no') { db.deloadDismissed = (db.sessions[db.sessions.length - 1] || {}).date || todayIso(); save(); render(); return; }
+  if (a === 'deload-stop') { db.deload = { ...db.deload, end: addDays(todayIso(), -1) }; for (const k of Object.keys(db.drafts)) if (!draftStarted(db.drafts[k])) delete db.drafts[k]; save(); render(); return; }
+  if (a === 'balance') { openBalance(Number(el.dataset.idx)); return; }
+  if (a === 'off-add') {
+    const v = $('#off-date').value;
+    if (!v) return toast('Escolhe uma data');
+    if (!(db.off || []).includes(v)) toggleOffDay(v);
+    render(); toast('Dia sem ginásio marcado'); return;
+  }
+  if (a === 'off-del') { toggleOffDay(el.dataset.iso); render(); return; }
   if (a === 'ramp-tick') {
     const d = getDraft(iso, ui.dow), k = Number(el.dataset.k);
     d.ramp[k] = !d.ramp[k];

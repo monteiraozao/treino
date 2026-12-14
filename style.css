@@ -356,3 +356,16 @@ details.tempo[open] > summary::after { transform: none; content: "✕"; font-siz
 .sum-sec { font-size: 13px; line-height: 1.4; padding: 6px 0; border-top: 1px solid #eee6dc; }
 .sum-btns { gap: 8px; margin-top: 10px; }
 .sum-btns .btn { flex: 1; }
+
+/* Check-in, avisos do plano, balanço */
+.plan-banner { font-size: 14px; line-height: 1.4; }
+.plan-banner.warn { background: #fbf0dc; }
+.checkin { padding: 12px 14px; }
+.checkin.bad { background: #fff7ef; }
+.ck-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 4px 0; font-size: 14px; }
+.ck-row .seg button { padding: 7px 10px; }
+.link { border: 0; background: none; color: var(--laca); padding: 0 2px; font: inherit; font-size: 13px; text-decoration: underline; }
+.bal-m { display: grid; grid-template-columns: 92px 1fr 64px; align-items: center; gap: 8px; font-size: 13px; padding: 2px 0; }
+.bal-bar { height: 8px; border-radius: 6px; background: var(--card-2); overflow: hidden; }
+.bal-bar i { display: block; height: 100%; background: var(--laca); border-radius: 6px; }
+.balance { max-height: 88vh; overflow-y: auto; }
