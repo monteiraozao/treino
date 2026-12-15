@@ -38,6 +38,7 @@ function checkPlans(n) {
 
   const pressCompOf = (s) => L[s.name].type === 'Composto' && trunkPattern(L[s.name]);
   const fails = [];
+  const coreSeen = {};
   const mains = { 2: {}, 5: {} };
   let sample = null, sampleVol = null;
   const volStats = {};
@@ -82,6 +83,13 @@ function checkPlans(n) {
       if (hi.filter(legHeavy).length > 1) bad('2 variações de peso morto');
       if (sq.length && hi.length) bad('agachamento e peso morto no mesmo dia');
       if ((dow === 2 || dow === 5) && !day.some((s) => L[s.name].groups.includes('core_stab'))) bad('dia de pernas sem core de estabilidade');
+      // Core: sem prancha normal nem variantes avançadas logo de início; por tempo 15–40 s, por reps 8–12
+      for (const c of day.filter((s) => L[s.name].groups.includes('core_stab'))) {
+        coreSeen[c.name] = (coreSeen[c.name] || 0) + 1;
+        if (c.name === 'Prancha' || L[c.name].advanced) bad(`core fácil/avançado: ${c.name}`);
+        const want = L[c.name].hold ? '15-40' : '8-12';
+        if (`${c.repMin}-${c.repMax}` !== want) bad(`${c.name} com ${c.repMin}–${c.repMax} (devia ${want})`);
+      }
       // Sem isolamentos de glúteos; abdução/adução: no máximo 1 por dia, 2–3 séries, sem dropset
       if (day.some((s) => L[s.name].muscles[0] === 'glutes' && L[s.name].type === 'Isolamento')) bad('isolamento de glúteos');
       const hip = day.filter((s) => ['abductors', 'adductors'].includes(L[s.name].muscles[0]));
@@ -204,7 +212,7 @@ function checkPlans(n) {
     notFriday: !fri.some((s) => qd.some((q) => q.name === s.name)), sets: qd.reduce((t, s) => t + s.sets, 0),
     trigger: needsQuadLight({ days: { 2: [], 5: [{ name: 'Lever Leg Extension', sets: 3 }] } }),
     noTrigger: !needsQuadLight({ days: { 2: [{ name: 'Single-Leg Leg Extension', sets: 3 }], 5: [{ name: 'Full Squat', sets: 4 }, { name: 'Lever Leg Extension', sets: 3 }] } }) };
-  return { fails, mains, libExcluded, sample, sampleVol, volStats, dropMin, angles, upperRows, pullRows, quadLight };
+  return { fails, coreSeen, mains, libExcluded, sample, sampleVol, volStats, dropMin, angles, upperRows, pullRows, quadLight };
 }
 
 (async () => {
@@ -229,6 +237,7 @@ function checkPlans(n) {
     const dmOk = !dm.cableCurl && !dm.cableLat && dm.lat && !dm.barbell && !dm.forca;
     console.log(`Dropset possível? polia 2,5 kg: ${dm.cableLat ? 'sim' : 'não'} · polia 5 kg com mínimo 5 kg: ${dm.cableCurl ? 'sim' : 'não'} · halteres 2 kg: ${dm.lat ? 'sim' : 'não'} · barra: ${dm.barbell ? 'sim' : 'não'} · força: ${dm.forca ? 'sim' : 'não'} → ${dmOk ? 'certo' : 'ERRADO'}`);
     if (!dmOk) ok = false;
+    console.log('Core nos dias de pernas:', JSON.stringify(r.coreSeen));
     console.log('Principal de sexta (agachamento):', JSON.stringify(r.mains[5]));
     const barRows = (o) => Object.entries(o).filter(([n]) => /barbell|t-bar|pendlay|yates/i.test(n)).reduce((t, [, c]) => t + c, 0);
     console.log(`Remadas com barra/T-bar: Upper ${barRows(r.upperRows)}× · Pull ${barRows(r.pullRows)}× em ${N} planos`);
@@ -311,6 +320,55 @@ function checkPlans(n) {
     const nd = t.noDrop, ndOk = nd.off && nd.stillOne && nd.never;
     console.log(`Sem dropset aqui: ${nd.name} → dropset passou para ${nd.moved || '(nenhum possível)'}; nunca mais com dropset em 30 planos: ${nd.never ? 'sim' : 'NÃO'}`);
     if (!swapOk || !painOk || !ndOk) ok = false;
+
+    // --- 4. Core por níveis: segundos sem RIR, variante seguinte ao passar o máximo ---
+    const c = await p2.evaluate(() => {
+      const idx = planIndex(), plan = db.plans[idx], iso = todayIso();
+      const out = {};
+      // Põe Prancha RKC na terça e Body Saw na sexta (vagas de core)
+      const ci = (d) => plan.days[d].findIndex((s) => LIB[s.name].groups.includes('core_stab'));
+      const setCore = (d, name) => { const s = plan.days[d][ci(d)]; s.name = name; [s.repMin, s.repMax] = slotRange(name, [8, 12]); };
+      setCore(2, 'Prancha RKC'); setCore(5, 'Ab Wheel (joelhos)');
+      save();
+      const slot = plan.days[2][ci(2)];
+      out.range = `${slot.repMin}-${slot.repMax}`;
+      // Cartão: segundos, sem botões de RIR
+      const d = getDraft(iso, 2);
+      const entry = d.entries.find((e) => e.exercise === 'Prancha RKC');
+      const html = exerciseCard(slot, entry);
+      out.card = { unit: /<span>s<\/span>/.test(html), rir: /rir-b/.test(html), tag: /Por tempo/.test(html) };
+      // Abaixo do máximo: sem sugestão de subir
+      const run = (secs, w = '0') => {
+        const dd = getDraft(iso, 2);
+        dd.entries.forEach((e) => e.sets.forEach((s) => { s.w = e.exercise === slot.name ? w : '10'; s.r = e.exercise === slot.name ? String(secs) : '10'; s.done = true; }));
+        finishWorkout(dd); delete db.drafts[draftKey(iso, 2)];
+        return db.exercises[slot.name].hint;
+      };
+      const h1 = run(30);
+      out.mid = !h1 || h1.type !== 'up';
+      const h2 = run(40);
+      out.max = h2 && h2.next === 'Prancha com peso' && /40 s/.test(h2.text) && db.exercises['Prancha RKC'].outgrown === true;
+      out.cardBtn = /data-action="core-next"/.test(exerciseCard(slot, getDraft(iso, 2).entries.find((e) => e.exercise === slot.name)));
+      const r = coreNext('Prancha RKC');
+      out.switched = r.ok && slot.name === 'Prancha com peso' && slot.repMin === 15 && slot.repMax === 40 && planIsValid(plan);
+      // Prancha com peso no máximo → +2,5 kg
+      const h3 = run(40, '10');
+      out.weighted = h3 && /12,5 kg/.test(h3.text) && db.exercises['Prancha com peso'].next === 12.5;
+      // Ab wheel de joelhos no máximo → de pé (que fica desbloqueada); a RKC já não volta
+      db.exercises['Ab Wheel (joelhos)'] = { outgrown: true };
+      const gen = Array.from({ length: 40 }, () => generatePlan(idx + 1));
+      const cores = gen.flatMap((p) => [2, 5].map((dd) => p.days[dd].find((s) => LIB[s.name].groups.includes('core_stab')).name));
+      out.noRkc = !cores.includes('Prancha RKC') && !cores.includes('Ab Wheel (joelhos)');
+      out.standing = cores.includes('Ab Wheel (de pé)');
+      out.cores = [...new Set(cores)];
+      return out;
+    });
+    const cOk = c.range === '15-40' && c.card.unit && !c.card.rir && c.card.tag && c.mid && c.max && c.cardBtn && c.switched && c.weighted && c.noRkc && c.standing;
+    console.log(`\nCore: Prancha RKC ${c.range} s · cartão em segundos sem RIR: ${c.card.unit && !c.card.rir ? 'sim' : 'NÃO'}`);
+    console.log(`  40 s em todas → sugere Prancha com peso: ${c.max ? 'sim' : 'NÃO'} · botão «Mudar»: ${c.cardBtn ? 'sim' : 'NÃO'} · trocada no plano: ${c.switched ? 'sim' : 'NÃO'}`);
+    console.log(`  Prancha com peso no máximo → +2,5 kg: ${c.weighted ? 'sim' : 'NÃO'} · variantes fáceis não voltam: ${c.noRkc ? 'sim' : 'NÃO'} · ab wheel de pé desbloqueada: ${c.standing ? 'sim' : 'NÃO'}`);
+    console.log('  Core nos planos seguintes:', c.cores.join(', '));
+    if (!cOk) { ok = false; console.log('  ✗', JSON.stringify(c)); }
     if (errors.length) console.log('Erros na página:', errors);
   } finally {
     await browser.close();

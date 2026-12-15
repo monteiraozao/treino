@@ -131,9 +131,14 @@ const LIBRARY = [
   {"name": "Hanging Leg Raise", "groups": ["abs"], "equip": "Peso corporal", "type": "Isolamento", "muscles": ["abs"], "sec": [], "img": "Hanging_Leg_Raise", "tempo": "Hanging Leg Raise"},
   {"name": "Cable Reverse Crunch", "groups": ["abs"], "equip": "Polia", "type": "Isolamento", "muscles": ["abs"], "sec": [], "img": "Cable_Reverse_Crunch", "words": "contrair"},
   {"name": "Decline Crunch", "groups": ["abs"], "equip": "Peso corporal", "type": "Isolamento", "muscles": ["abs"], "sec": [], "img": "Decline_Crunch", "words": "contrair"},
-  {"name": "Ab Rollout (joelhos)", "groups": ["abs"], "equip": "Barra", "type": "Composto", "muscles": ["abs"], "sec": ["lowerback", "shoulders"], "img": "Barbell_Ab_Rollout_-_On_Knees", "tempo": "Ab Rollout (joelhos)"},
   {"name": "Dead Bug", "groups": ["core_stab"], "equip": "Peso corporal", "type": "Isolamento", "muscles": ["abs"], "sec": [], "img": "Dead_Bug", "tempo": "Dead Bug"},
-  {"name": "Prancha", "groups": ["core_stab"], "equip": "Peso corporal", "type": "Isolamento", "muscles": ["abs"], "sec": ["obliques"], "img": "Plank", "hold": true, "tempo": "Prancha"},
+  // Core mais difícil (a prancha normal ficou fácil): por tempo (hold, 15–40 s, sem RIR) ou por reps (8–12).
+  // "next" = variante seguinte mais difícil; "weighted" = sobe-se o peso; "advanced" = só depois de chegar lá pela progressão.
+  {"name": "Prancha RKC", "groups": ["core_stab"], "equip": "Peso corporal", "type": "Isolamento", "muscles": ["abs"], "sec": ["obliques"], "img": "Plank", "hold": true, "tempo": "Prancha RKC", "next": "Prancha com peso"},
+  {"name": "Prancha com peso", "groups": ["core_stab"], "equip": "Peso corporal", "type": "Isolamento", "muscles": ["abs"], "sec": ["obliques"], "img": "Plank", "hold": true, "weighted": true, "tempo": "Prancha com peso"},
+  {"name": "Ab Wheel (joelhos)", "groups": ["core_stab"], "equip": "Peso corporal", "type": "Isolamento", "muscles": ["abs"], "sec": ["lats", "shoulders"], "img": "Ab_Roller", "tempo": "Ab Wheel (joelhos)", "next": "Ab Wheel (de pé)"},
+  {"name": "Ab Wheel (de pé)", "groups": ["core_stab"], "equip": "Peso corporal", "type": "Isolamento", "muscles": ["abs"], "sec": ["lats", "shoulders"], "img": "Barbell_Ab_Rollout", "tempo": "Ab Wheel (de pé)", "advanced": true},
+  {"name": "Body Saw", "groups": ["core_stab"], "equip": "Peso corporal", "type": "Isolamento", "muscles": ["abs"], "sec": ["shoulders"], "img": "Plank", "tempo": "Body Saw", "next": "Ab Wheel (de pé)"},
   {"name": "Cable Twist", "groups": ["obliques"], "equip": "Polia", "type": "Composto", "muscles": ["obliques"], "sec": ["abs"], "img": "Cable_Russian_Twists", "words": "contrair"},
   {"name": "Pallof Press", "groups": ["obliques"], "equip": "Polia", "type": "Isolamento", "muscles": ["obliques"], "sec": ["abs"], "img": "Pallof_Press", "tempo": "Pallof Press"},
   {"name": "Cable Wood Chop", "groups": ["obliques"], "equip": "Polia", "type": "Composto", "muscles": ["obliques"], "sec": ["abs"], "img": "Standing_Cable_Wood_Chop", "words": "contrair"},

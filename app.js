@@ -81,7 +81,7 @@ const TEMPLATES = {
     T('hiper', ['quad_iso'], 3, [10, 15]),   // leg extension
     T('volume', ['calves'], 3, [12, 15]),
     T('volume', ['lowerback'], 2, [12, 15]), // 45° hyperextension só com peso do corpo, controlada
-    T('volume', ['core_stab'], 2, [8, 12]),  // estabilidade da coluna: dead bug ou prancha
+    T('volume', ['core_stab'], 2, [8, 12]),  // estabilidade da coluna: dead bug, prancha RKC/com peso, ab wheel, body saw
   ],
   3: [ // Push — 17 séries. Máx. 2 pressões compostas; isolamento de peito,
        // lateral e tríceps (2 isolamentos de 2 séries, ou 1 de 3)
@@ -106,7 +106,7 @@ const TEMPLATES = {
     T('volume', ['legcurl'], 3, [12, 15]),   // posteriores leves
     T('volume', ['adductors'], 2, [12, 15]),
     T('volume', ['calves'], 4, [12, 15]),
-    T('volume', ['core_stab'], 2, [8, 12]),  // estabilidade da coluna: dead bug ou prancha
+    T('volume', ['core_stab'], 2, [8, 12]),  // estabilidade da coluna: dead bug, prancha RKC/com peso, ab wheel, body saw
   ],
 };
 
@@ -142,6 +142,7 @@ const LIB = Object.fromEntries(LIBRARY.map((e) => [e.name, e]));
 const RETIRED = {
   'Reverse Hyperextension': { groups: ['lowerback'], muscles: ['lowerback'] },
   'Chest Supported T-Bar Row': { groups: ['row_heavy', 'row'], muscles: ['upperback'] },
+  'Prancha': { groups: ['core_stab'], muscles: ['abs'], type: 'Isolamento' }, // ficou fácil (2026-12-15)
 };
 const imgUrl = (ex, frame = 0) => (ex && ex.img ? `${IMG_BASE}${ex.img}/${frame}.jpg` : '');
 
@@ -184,15 +185,24 @@ const TEMPO_RULES = {
   'Pallof Press': { code: '2-0-1-2', label: 'Anti-rotação',
     text: 'Empurra os braços para a frente · aguenta 2 s sem rodar · volta em 2 s',
     tip: 'O objetivo é não deixar o tronco rodar. Mantém a barriga firme durante toda a série.' },
-  'Ab Rollout (joelhos)': { code: '3-0-1-0', label: 'Abdominal',
+  'Ab Wheel (joelhos)': { code: '3-0-1-0', label: 'Anti-extensão',
     text: 'Rola para a frente em 3 s · volta controlado, sem arquear as costas',
-    tip: 'Vai só até onde consegues manter as costas direitas. Volta a puxar com a barriga, não com os braços.' },
+    tip: 'Vai só até onde consegues manter as costas direitas (bacia enrolada, glúteos apertados). Volta a puxar com a barriga, não com os braços.' },
+  'Ab Wheel (de pé)': { code: '3-0-1-0', label: 'Anti-extensão',
+    text: 'De pé, rola para a frente em 3 s · volta controlado, sem arquear as costas',
+    tip: 'Começa com uma parede à frente para travar a roda e afasta-a aos poucos. Se a lombar arquear, encurta o movimento.' },
+  'Body Saw': { code: '2-0-2-0', label: 'Anti-extensão',
+    text: 'Em prancha nos antebraços, pés em discos deslizantes ou toalha: empurra o corpo para trás em 2 s · volta em 2 s',
+    tip: 'Quanto mais para trás vais, mais difícil. Anca alinhada com o tronco, sem deixar a lombar cair.' },
   'Dead Bug': { code: '2-1-2-0', label: 'Estabilidade da coluna',
     text: 'Estica braço e perna opostos em 2 s · pausa 1 s · volta em 2 s (cada lado = 1 rep)',
     tip: 'Lombar colada ao chão o tempo todo: se descolar, não estiques tanto. Expira ao esticar.' },
-  'Prancha': { code: 'isom.', label: 'Estabilidade da coluna',
-    text: 'Aguenta 30–45 s · regista os segundos nas reps',
-    tip: 'Corpo direito da cabeça aos calcanhares: aperta glúteos e barriga, não deixes a anca cair nem subir.' },
+  'Prancha RKC': { code: 'isom.', label: 'Estabilidade da coluna',
+    text: 'Aguenta 15–40 s com tudo apertado ao máximo · regista os segundos',
+    tip: 'Cotovelos mais à frente que o normal e juntos; puxa os cotovelos para os pés e os pés para os cotovelos (sem mexer), aperta glúteos, coxas e barriga com força toda. Se aguentas mais de 40 s, não estás a apertar o suficiente.' },
+  'Prancha com peso': { code: 'isom.', label: 'Estabilidade da coluna',
+    text: 'Anilha nas costas (pede ajuda para a pôr) · aguenta 15–40 s · regista os segundos e os kg da anilha',
+    tip: 'Anilha no meio das costas, nunca na lombar. Corpo direito da cabeça aos calcanhares: glúteos e barriga apertados.' },
   'Hanging Leg Raise': { code: '2-0-1-1', down: '2', up: 'controlado', top: '1', label: 'Abdominal',
     tip: 'Sobe as pernas enrolando a bacia, sem balançar o corpo. Desce em 2 s sem deixar cair.' },
 };
@@ -383,7 +393,7 @@ const planNames = (plan) => (plan ? Object.values(plan.days).flat().map((s) => s
 //     movimento pesado 2 vezes (ex. 2 supinos pesados).
 // Se o plano gerado falhar, é gerado de novo.
 // ---------------------------------------------------------------------
-const RULES_VERSION = 9; // sobe quando as regras mudam: o plano atual é refeito
+const RULES_VERSION = 10; // sobe quando as regras mudam: o plano atual é refeito
 const LEG_PATTERNS = ['squat', 'hinge'];
 const PATTERN_PT = { squat: 'agachamento', hinge: 'peso morto', hpress: 'supino', vpress: 'press de ombros', row: 'remada', vpull: 'puxada' };
 const DAY_PATTERN = { 2: 'ham', 5: 'squat' }; // principal obrigatório: terça leg curl/pull-through, sexta agachamento
@@ -421,7 +431,7 @@ function dayProblems(dow, slots) {
   const seen = new Set();
   for (const { p } of heavy) { if (seen.has(p)) errs.push(`2 exercícios pesados de ${PATTERN_PT[p]}`); seen.add(p); }
   const want = DAY_PATTERN[dow];
-  if (want && !slots.some((s) => (exOf(s).groups || []).includes('core_stab'))) errs.push('falta um exercício de estabilidade da coluna (dead bug ou prancha)');
+  if (want && !slots.some((s) => (exOf(s).groups || []).includes('core_stab'))) errs.push('falta um exercício de estabilidade da coluna (dead bug, prancha RKC, ab wheel…)');
   if (want === 'ham') {
     if (!slots.length || !(exOf(slots[0]).groups || []).includes('ham_main') || slots[0].role !== 'forca') errs.push('o exercício principal tem de ser um leg curl pesado (deitado ou sentado)');
     if (slots.some((s) => movePattern(LIB[s.name]) === 'squat' && !exOf(s).light)) errs.push('não pode ter agachamento pesado neste dia');
@@ -487,7 +497,18 @@ const FAMILIES = [
   [/abduction/i, 'abdução'], [/adduction/i, 'adução'],
 ];
 const movementFamily = (name) => { const f = FAMILIES.find(([re]) => re.test(name)); return f ? f[1] : null; };
-const HOLD_SECS = [30, 45]; // exercícios isométricos (prancha): segundos em vez de reps
+const HOLD_SECS = [15, 40]; // exercícios isométricos (pranchas difíceis): segundos em vez de reps, sem RIR
+const isHold = (name) => !!(LIB[name] || {}).hold;
+// Intervalo da vaga: segundos se for por tempo, senão as reps do molde
+const slotRange = (name, reps) => (isHold(name) ? HOLD_SECS : reps);
+// Core por níveis: não volta a variantes que já ficaram fáceis (outgrown) e
+// as avançadas (ab wheel de pé) só aparecem depois de chegares lá.
+function coreLevelOk(e) {
+  const st = db.exercises || {};
+  if ((st[e.name] || {}).outgrown) return false;
+  if (!e.advanced) return true;
+  return !!st[e.name] || LIBRARY.some((x) => x.next === e.name && (st[x.name] || {}).outgrown);
+}
 const repUnit = (name) => ((LIB[name] || {}).hold ? 's' : 'reps');
 
 // ORDEM NO TREINO: compostos pesados → outros compostos dos padrões principais
@@ -657,7 +678,7 @@ function generateDay(dow, used, exclude, soft, stagnant = new Set(), tmpl = TEMP
     const taken = new Set(used);
     const slots = tmpl.map((t) => {
       const all = LIBRARY.filter((e) => !BANNED.test(e.name) && t.groups.some((g) => e.groups.includes(g)));
-      const mine = all.filter(usable); // sem os excluídos pelo utilizador
+      const mine = all.filter((e) => usable(e) && coreLevelOk(e)); // sem os excluídos pelo utilizador nem core já fácil
       const pool = mine.length ? mine : all;
       const tries = [
         (e) => !taken.has(e.name) && !exclude.has(e.name) && !soft.has(e.name) && !painSimilar(e),
@@ -670,7 +691,7 @@ function generateDay(dow, used, exclude, soft, stagnant = new Set(), tmpl = TEMP
       for (const f of tries) { cands = pool.filter(f); if (cands.length) break; }
       const ex = pick(cands);
       taken.add(ex.name);
-      const [repMin, repMax] = ex.hold ? HOLD_SECS : t.reps; // prancha: segundos
+      const [repMin, repMax] = slotRange(ex.name, t.reps); // pranchas: segundos
       return { id: uid(), name: ex.name, role: t.role, sets: t.sets, repMin, repMax };
     });
     // Precisa de pelo menos um exercício onde caiba um dropset:
@@ -900,7 +921,7 @@ function findReplacement(plan, dow, i, prevPlan, opts = {}) {
   const weekProbs = (p) => volumeProblems(p).length + weekRuleProblems(p).length;
   const volBefore = weekProbs(plan);
   const fits = (e) => {
-    if (!usable(e) || used.has(e.name)) return false;
+    if (!usable(e) || !coreLevelOk(e) || used.has(e.name)) return false;
     const day = sortDay(plan.days[dow].map((s, j) => (j === i ? { ...s, name: e.name } : s)));
     if (dayProblems(dow, day).length) return false;
     const vol = weekProbs({ ...plan, days: { ...plan.days, [dow]: day } });
@@ -949,13 +970,36 @@ function replaceSlot(idx, dow, i, opts = {}) {
   const plan = db.plans[idx], slot = plan.days[dow][i];
   const ex = findReplacement(plan, dow, i, db.plans[idx - 1], opts);
   if (!ex) return null;
+  const wasHold = isHold(slot.name);
   slot.name = ex.name; // o treino em curso troca sozinho (getDraft compara o nome)
+  if (wasHold !== isHold(ex.name)) [slot.repMin, slot.repMax] = slotRange(ex.name, [8, 12]); // segundos ↔ reps
   if (slot.drop && !canDropset(slot.name, slot.role)) {
     delete slot.drop;
     if (!plan.days[dow].some((s) => s.drop)) addDropsets(plan, db.plans[idx - 1], [dow]);
   }
   plan.days[dow] = sortDay(plan.days[dow]);
   return ex;
+}
+// Core: passa para a variante seguinte mais difícil, no plano atual (e nos já gerados a seguir).
+function coreNext(name) {
+  const next = (LIB[name] || {}).next;
+  if (!next || !LIB[next]) return { ok: false, why: 'Não há variante mais difícil' };
+  if (isExcluded(next)) return { ok: false, why: `${next} está nos excluídos` };
+  let n = 0;
+  for (const k of Object.keys(db.plans).map(Number).filter((k) => k >= planIndex())) {
+    const plan = db.plans[k];
+    for (const dow of [1, 2, 3, 4, 5]) {
+      const slot = (plan.days[dow] || []).find((s) => s.name === name);
+      if (!slot) continue;
+      if (planNames(plan).includes(next)) return { ok: false, why: `${next} já está noutro dia: usa «Trocar exercício»` };
+      slot.name = next;
+      [slot.repMin, slot.repMax] = slotRange(next, [8, 12]);
+      n++;
+    }
+  }
+  const st = (db.exercises[name] ||= {});
+  st.outgrown = true; delete st.hint;
+  return n ? { ok: true, name: next } : { ok: false, why: `${name} já não está no plano` };
 }
 // Troca, num plano, todos os exercícios excluídos ou que já não existem.
 function swapUnavailable(idx) {
@@ -1588,7 +1632,31 @@ function finishWorkout(draft) {
     const fatigued = refPrior !== null && e.prior - refPrior >= CTX_GAP;
     const mus = (MUSCLE_PT[((LIB[e.exercise] || {}).muscles || [])[0]] || '').toLowerCase();
     const bwEx = isBodyweight(e.exercise);
-    if (allMax && bwEx) {
+    const lib = LIB[e.exercise] || {};
+    const u = lib.hold ? 's' : 'reps';
+    const core = !!(lib.hold || lib.next || lib.weighted || lib.advanced); // core por níveis (pranchas difíceis, ab wheel, body saw)
+    const maxTxt = lib.hold ? `Aguentaste ${e.repMax} s em todas as séries` : `Passaste as ${e.repMax} reps em todas as séries`;
+    if (allMax && core) {
+      // Core: no máximo do intervalo → variante seguinte mais difícil ou mais peso
+      st.below = 0;
+      if (lib.weighted) {
+        st.next = round05(w + inc);
+        st.hint = { type: 'up', text: `${maxTxt}. Põe mais peso nas costas: ${fmtKg(st.next)} kg (+${fmtKg(inc)}).` };
+        changes.push(`↑ ${e.exercise}: ${fmtKg(st.next)} kg`);
+      } else if (lib.next) {
+        st.next = w; st.outgrown = true; // não volta a ser escolhida nos próximos planos
+        st.hint = { type: 'up', text: `${maxTxt}: já está fácil. Passa para a variante mais difícil: ${lib.next}.`, next: lib.next };
+        changes.push(`↑ ${e.exercise} → ${lib.next}`);
+      } else {
+        st.next = w;
+        st.hint = { type: 'up', text: `${maxTxt}. Não há variante mais difícil aqui: faz a ida em 4 s e uma pausa de 2 s esticado.` };
+        changes.push(`↑ ${e.exercise}: ida em 4 s + pausa esticado`);
+      }
+    } else if (anyBelow && core && !lib.weighted) {
+      // Sem peso para baixar: mantém e tenta chegar ao mínimo
+      st.next = w;
+      st.hint = { type: 'warn', text: `Ficaste abaixo de ${e.repMin} ${u}. Mantém a variante e tenta chegar lá; se 2 vezes seguidas não der, usa «Trocar exercício».` };
+    } else if (allMax && bwEx) {
       // Pull-ups/dips no máximo do intervalo: caneleiras a subir aos poucos e, sem mais peso, descida lenta/pausa
       st.below = 0;
       const step = ankleStepUp(w);
@@ -1610,16 +1678,16 @@ function finishWorkout(draft) {
       st.next = round05(w + step); st.below = 0;
       st.hint = easy
         ? { type: 'up', text: `Máximo de reps e ainda sobrava (RIR acima de ${tgt.rir}). Sobe mais: ${fmtKg(st.next)} kg (+${fmtKg(step)}).` }
-        : { type: 'up', text: `Chegaste ao máximo (${e.repMax} reps) em todas as séries. Sobe para ${fmtKg(st.next)} kg.` };
+        : { type: 'up', text: `Chegaste ao máximo (${e.repMax} ${u}) em todas as séries. Sobe para ${fmtKg(st.next)} kg.` };
       changes.push(`↑ ${e.exercise}: ${fmtKg(st.next)} kg${easy ? ' (subida maior)' : ''}`);
     } else if ((failedLow || anyBelow) && badDay && !fatigued) {
       // Check-in mau (sono/dores/energia): não conta como falha
       st.next = w;
-      st.hint = { type: 'warn', text: `Ficaste abaixo de ${e.repMin} reps num dia de check-in mau (sono, dores ou energia). Não conta como falha: mantém ${fmtKg(w)} kg.` };
+      st.hint = { type: 'warn', text: `Ficaste abaixo de ${e.repMin} ${u} num dia de check-in mau (sono, dores ou energia). Não conta como falha: mantém ${fmtKg(w)} kg.` };
     } else if ((failedLow || anyBelow) && fatigued) {
       // Descida explicada pela fadiga do contexto: não conta como falha, não baixa 10%
       st.next = w;
-      st.hint = { type: 'warn', text: `Ficaste abaixo de ${e.repMin} reps, mas hoje vinhas com mais trabalho de ${mus} antes (${fmtKg(e.prior)} séries; da última vez ${fmtKg(refPrior)}). É fadiga do contexto: não conta como falha.` };
+      st.hint = { type: 'warn', text: `Ficaste abaixo de ${e.repMin} ${u}, mas hoje vinhas com mais trabalho de ${mus} antes (${fmtKg(e.prior)} séries; da última vez ${fmtKg(refPrior)}). É fadiga do contexto: não conta como falha.` };
     } else if (failedLow) {
       st.next = w;
       st.hint = { type: 'warn', text: `Chegaste à falha (RIR 0) abaixo de ${e.repMin} reps. Mantém ${fmtKg(w)} kg e tenta ganhar repetições.` };
@@ -1627,11 +1695,11 @@ function finishWorkout(draft) {
       st.below = (st.below || 0) + 1;
       if (st.below >= 2) {
         st.next = round05(w * 0.9); st.below = 0;
-        st.hint = { type: 'down', text: `Abaixo de ${e.repMin} reps duas vezes seguidas. Peso baixado 10% para ${fmtKg(st.next)} kg.` };
+        st.hint = { type: 'down', text: `Abaixo de ${e.repMin} ${u} duas vezes seguidas. Peso baixado 10% para ${fmtKg(st.next)} kg.` };
         changes.push(`↓ ${e.exercise}: ${fmtKg(st.next)} kg`);
       } else {
         st.next = w;
-        st.hint = { type: 'warn', text: `Ficaste abaixo de ${e.repMin} reps. Se voltar a acontecer, o peso baixa 10%.` };
+        st.hint = { type: 'warn', text: `Ficaste abaixo de ${e.repMin} ${u}. Se voltar a acontecer, o peso baixa 10%.` };
       }
     } else { st.next = w; st.below = 0; st.hint = null; }
     st.ctx = { prior: e.prior, pos: e.pos }; // contexto da sugestão guardada
@@ -2069,16 +2137,17 @@ function exerciseCard(slot, entry, rampDraft = null) {
   const note = db.notes[slot.name] || '';
   const hasPlates = ex.equip === 'Barra' || ex.equip === 'Smith';
   const tgt = ROLES[slot.role];
+  const hold = !!ex.hold; // por tempo: segundos, sem RIR
 
   const rows = entry.sets.map((s, j) => {
     const ls = last && last.sets[j];
     return `<div class="set ${s.done ? 'done' : ''}" data-slot="${slot.id}" data-set="${j}">
       <span class="n">${j + 1}</span>
       <div class="inp"><input type="text" inputmode="decimal" data-field="w" value="${esc(s.w)}" placeholder="${ls ? kgStr(ls.w) : '0'}" aria-label="Peso série ${j + 1}"><span>kg</span></div>
-      <div class="inp"><input type="text" inputmode="numeric" data-field="r" value="${esc(s.r)}" placeholder="${ls ? ls.r : slot.repMax}" aria-label="Repetições série ${j + 1}"><span>${repUnit(slot.name)}</span></div>
+      <div class="inp"><input type="text" inputmode="numeric" data-field="r" value="${esc(s.r)}" placeholder="${ls ? ls.r : slot.repMax}" aria-label="${hold ? 'Segundos' : 'Repetições'} série ${j + 1}"><span>${repUnit(slot.name)}</span></div>
       <button class="check" data-action="toggle-set" aria-label="Marcar série ${j + 1} como feita">✓</button>
-      <div class="rir-row"><span>RIR</span>${RIR_VALUES.map((v) => `<button class="rir-b ${s.rir === v ? 'on' : ''}" data-action="rir" data-v="${v}">${rirStr(v)}</button>`).join('')}</div>
-      ${ls ? `<div class="last">Última vez: ${fmtKg(ls.w)} kg × ${ls.r}${hasRir(ls.rir) ? ` · RIR ${rirStr(ls.rir)}` : ''}</div>` : ''}
+      ${hold ? '' : `<div class="rir-row"><span>RIR</span>${RIR_VALUES.map((v) => `<button class="rir-b ${s.rir === v ? 'on' : ''}" data-action="rir" data-v="${v}">${rirStr(v)}</button>`).join('')}</div>`}
+      ${ls ? `<div class="last">Última vez: ${hold ? `${ls.r} s${ls.w > 0 ? ` com ${fmtKg(ls.w)} kg` : ''}` : `${fmtKg(ls.w)} kg × ${ls.r}`}${hasRir(ls.rir) ? ` · RIR ${rirStr(ls.rir)}` : ''}</div>` : ''}
     </div>`;
   }).join('') + (entry.drops ? dropRows(slot, entry, last) : '');
 
@@ -2086,13 +2155,14 @@ function exerciseCard(slot, entry, rampDraft = null) {
     <div class="ex-top">
       ${ex.img ? `<button class="thumb" data-action="flip-img" data-name="${esc(slot.name)}" aria-label="Ver posição inicial/final"><img src="${imgUrl(ex, frame)}" alt="" loading="lazy" onerror="this.parentNode.style.display='none'"></button>` : ''}
       <div class="ex-info">
-        <div class="badges"><span class="role ${ROLES[slot.role].cls}">${ROLES[slot.role].label}</span><span class="tag tag-rir">RIR ${rirText(slot.role, entry.rirPlus || 0)}</span>${entry.drops ? '<span class="tag tag-drop">Dropset</span>' : ''}${ex.equip ? `<span class="tag">${ex.equip}</span>` : ''}</div>
+        <div class="badges"><span class="role ${ROLES[slot.role].cls}">${ROLES[slot.role].label}</span>${hold ? '<span class="tag tag-rir">Por tempo</span>' : `<span class="tag tag-rir">RIR ${rirText(slot.role, entry.rirPlus || 0)}</span>`}${entry.drops ? '<span class="tag tag-drop">Dropset</span>' : ''}${ex.equip ? `<span class="tag">${ex.equip}</span>` : ''}</div>
         <h3>${esc(slot.name)}</h3>
         <p class="ex-meta">${slot.sets} × ${slot.repMin}–${slot.repMax} ${repUnit(slot.name)} · descanso ${fmtSec(rest)}${last ? '' : ' · primeira vez'}${entry.drops ? '<br>Última série + dropset' : slot.role === 'volume' ? '<br>Última série perto da falha' : ''}</p>
       </div>
     </div>
     ${tempoBlock(slot.name, slot.role)}
-    ${st.hint ? `<div class="hint hint-${st.hint.type}">${esc(st.hint.text)}</div>` : ''}
+    ${st.hint ? `<div class="hint hint-${st.hint.type}">${esc(st.hint.text)}${st.hint.next && LIB[st.hint.next] ? `<br><button class="btn btn-sm btn-soft" style="margin-top:8px" data-action="core-next" data-name="${esc(slot.name)}">Mudar para ${esc(st.hint.next)}</button>` : ''}</div>` : ''}
+    ${ex.weighted ? '<div class="hint hint-ctx">Peso = kg da anilha nas costas (começa com 5–10 kg).</div>' : ''}
     ${entry.ctxNote ? `<div class="hint hint-ctx">${esc(entry.ctxNote)}</div>` : ''}
     ${entry.deloadNote ? '<div class="hint hint-ctx">Semana leve: peso −10% e menos 1 série.</div>' : ''}
     ${isBodyweight(slot.name) && num(entry.sets[0].w) > 0 ? `<div class="hint hint-ctx">Peso = peso extra das caneleiras (${fmtKg(num(entry.sets[0].w))} kg).</div>` : ''}
@@ -2587,7 +2657,7 @@ function daySummary(dow, iso = todayIso()) {
     const w = num((en.sets[0] || {}).w);
     const bw = isBodyweight(slot.name);
     const kg = bw ? (w > 0 ? `corpo +${fmtKg(w)} kg` : 'peso do corpo') : w ? `${fmtKg(w)} kg` : '1.ª vez';
-    return { name: slot.name, target: `${slot.sets}×${slot.repMin}–${slot.repMax}${repUnit(slot.name) === 's' ? ' s' : ''}`, kg, rir: `RIR ${rirText(slot.role, en.rirPlus || 0)}`, drop: !!en.drops };
+    return { name: slot.name, target: `${slot.sets}×${slot.repMin}–${slot.repMax}${repUnit(slot.name) === 's' ? ' s' : ''}`, kg, rir: isHold(slot.name) ? 'por tempo' : `RIR ${rirText(slot.role, en.rirPlus || 0)}`, drop: !!en.drops };
   });
   return { ...head, done: false, rows };
 }
@@ -2895,6 +2965,12 @@ main.addEventListener('click', (ev) => {
     if (!r.ok) return toast('⚠️ Não há alternativa para esta vaga que cumpra as regras');
     render();
     toast(r.swaps.length ? `Trocado por ${r.swaps.map((x) => x.name).join(', ')}` : `${n} excluído`);
+    return;
+  }
+  if (a === 'core-next') {
+    const r = coreNext(el.dataset.name);
+    if (!r.ok) return toast(`⚠️ ${r.why}`);
+    save(); render(); toast(`${el.dataset.name} → ${r.name}`);
     return;
   }
   if (a === 'swap-ex') {
