@@ -94,7 +94,7 @@ async function open(browser, day, seed = null) {
       ui.dow = 2; render();
       return { moved, lostBefore, totals, valid, card: document.querySelector('#view-treino .rest-box h2').textContent };
     });
-    check(off.moved.length > 0 && off.lostBefore.length === 0, `terça sem ginásio: músculos que ficavam sem treino passam para outros dias (${off.moved.map((m) => `${m.name} → ${['', 'Seg', 'Ter', 'Qua', 'Qui', 'Sex'][m.to]}`).join(', ')})`);
+    check(off.lostBefore.length === 0, `terça sem ginásio: nenhum músculo fica sem treino na semana (passam para outros dias se preciso) (${off.moved.map((m) => `${m.name} → ${['', 'Seg', 'Ter', 'Qua', 'Qui', 'Sex'][m.to]}`).join(', ')})`);
     check(off.totals.every((t) => t <= 20) && off.valid, `os outros dias ficam com ≤ 20 séries e sem quebrar regras (${off.totals.join('/')})`);
     check(off.card === 'Sem ginásio', 'o dia aparece como «Sem ginásio»');
     const undo = await page.evaluate(() => { toggleOffDay('2026-12-15'); return Object.keys(db.overrides).length; });

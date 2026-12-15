@@ -20,7 +20,7 @@ const DAY_NAMES = { 1: 'Upper', 2: 'Lower', 3: 'Push', 4: 'Pull', 5: 'Legs', 6: 
 const WEEKEND = [6, 0]; // sábado e domingo: mobilidade em casa
 const WEEKS_PER_PLAN = 4;
 // Nunca: elevações de glúteos, walking lunges, dobradiça com carga (dor na lombar) e leg press
-const BANNED = /thrust|bridge|hip raise|walking lunge|afundos? a andar|deadlift|good morning|\bstiff|leg press/i;
+const BANNED = /thrust|bridge|hip raise|glute kickback|walking lunge|afundos? a andar|deadlift|good morning|\bstiff|leg press/i;
 const DATA_VERSION = 3; // v3: planos refeitos com as regras dos compostos pesados
 const IMG_BASE = 'https://raw.githubusercontent.com/yuhonas/free-exercise-db/main/exercises/';
 
@@ -48,6 +48,16 @@ const MUSCLE_PT = {
 //   Cada treino: 5–6 exercícios e 15–18 séries (≈45–50 min).
 // ---------------------------------------------------------------------
 const T = (role, groups, sets, reps) => ({ role, groups, sets, reps });
+// Terça, só se faltar volume semanal de quadríceps: entra 1 composto leve
+// (Bulgarian split squat ou goblet squat) no lugar dos gémeos.
+const TUE_QUAD_LIGHT = [
+  T('forca', ['ham_main'], 4, [6, 10]),
+  T('hiper', ['legcurl'], 3, [10, 12]),
+  T('hiper', ['quad_iso'], 3, [10, 15]),
+  T('hiper', ['quad_light'], 3, [8, 12]),
+  T('volume', ['lowerback'], 2, [12, 15]),
+  T('volume', ['core_stab'], 2, [8, 12]),
+];
 const TEMPLATES = {
   // Volume semanal: 10–20 séries por grupo (gémeos e core: mínimo 6, ver VOL_MIN_OF).
   // Gémeos e core SÓ nos dias de pernas. Sem dobradiça com carga nem leg press.
@@ -63,12 +73,13 @@ const TEMPLATES = {
     T('volume', ['biceps'], 2, [10, 15]),
     T('volume', ['triceps_iso'], 2, [10, 15]),
   ],
-  2: [ // Lower (posteriores sem carga na lombar) — 18 séries.
-       // Principal: leg curl pesado (deitado, sentado, de pé) ou cable pull-through.
+  2: [ // Lower (foco nos posteriores, sem carga na lombar) — 17 séries.
+       // Principal de força: leg curl pesado (deitado ou sentado); depois um leg
+       // curl de outro tipo, leg extension, gémeos, 45° hyperextension e core.
     T('forca', ['ham_main'], 4, [6, 10]),
-    T('hiper', ['quad_iso'], 3, [10, 15]),   // quadríceps leve em máquina
-    T('hiper', ['glute_iso'], 3, [10, 15]),
-    T('volume', ['abductors'], 4, [12, 15]),
+    T('hiper', ['legcurl'], 3, [10, 12]),    // leg curl de tipo diferente (sentado/deitado/de pé)
+    T('hiper', ['quad_iso'], 3, [10, 15]),   // leg extension
+    T('volume', ['calves'], 3, [12, 15]),
     T('volume', ['lowerback'], 2, [12, 15]), // 45° hyperextension só com peso do corpo, controlada
     T('volume', ['core_stab'], 2, [8, 12]),  // estabilidade da coluna: dead bug ou prancha
   ],
@@ -372,7 +383,7 @@ const planNames = (plan) => (plan ? Object.values(plan.days).flat().map((s) => s
 //     movimento pesado 2 vezes (ex. 2 supinos pesados).
 // Se o plano gerado falhar, é gerado de novo.
 // ---------------------------------------------------------------------
-const RULES_VERSION = 8; // sobe quando as regras mudam: o plano atual é refeito
+const RULES_VERSION = 9; // sobe quando as regras mudam: o plano atual é refeito
 const LEG_PATTERNS = ['squat', 'hinge'];
 const PATTERN_PT = { squat: 'agachamento', hinge: 'peso morto', hpress: 'supino', vpress: 'press de ombros', row: 'remada', vpull: 'puxada' };
 const DAY_PATTERN = { 2: 'ham', 5: 'squat' }; // principal obrigatório: terça leg curl/pull-through, sexta agachamento
@@ -395,6 +406,7 @@ function movePattern(ex) {
 function heavyPattern(slot) {
   const ex = LIB[slot.name], p = movePattern(ex);
   if (!p) return null;
+  if (ex.light) return null; // compostos leves (goblet, Bulgarian split squat)
   if (LEG_PATTERNS.includes(p)) return ['Peso corporal', 'Polia'].includes(ex.equip) ? null : p;
   return slot.role === 'forca' ? p : null;
 }
@@ -411,13 +423,21 @@ function dayProblems(dow, slots) {
   const want = DAY_PATTERN[dow];
   if (want && !slots.some((s) => (exOf(s).groups || []).includes('core_stab'))) errs.push('falta um exercício de estabilidade da coluna (dead bug ou prancha)');
   if (want === 'ham') {
-    if (!slots.length || !(exOf(slots[0]).groups || []).includes('ham_main')) errs.push('o exercício principal tem de ser um leg curl pesado ou cable pull-through');
-    if (slots.some((s) => movePattern(LIB[s.name]) === 'squat')) errs.push('não pode ter agachamento neste dia');
+    if (!slots.length || !(exOf(slots[0]).groups || []).includes('ham_main') || slots[0].role !== 'forca') errs.push('o exercício principal tem de ser um leg curl pesado (deitado ou sentado)');
+    if (slots.some((s) => movePattern(LIB[s.name]) === 'squat' && !exOf(s).light)) errs.push('não pode ter agachamento pesado neste dia');
+    if (slots.filter((s) => exOf(s).light).length > 1) errs.push('no máximo 1 composto leve de quadríceps');
   }
   if (want === 'squat') {
     if (!slots.length || heavyPattern(slots[0]) !== 'squat') errs.push('o exercício principal tem de ser uma variante de agachamento');
     if (slots.some((s) => movePattern(LIB[s.name]) === 'hinge')) errs.push('não pode ter peso morto neste dia');
   }
+  // Abdução/adução: no máximo 1 das duas por dia, com 2–3 séries
+  const hip = slots.filter((s) => ['abductors', 'adductors'].includes((exOf(s).muscles || [])[0]));
+  if (hip.length > 1) errs.push('abdução e adução no mesmo dia (no máximo 1)');
+  if (hip.some((s) => s.sets && (s.sets < 2 || s.sets > 3))) errs.push('abdução/adução com 2–3 séries');
+  if (hip.some((s) => s.drop)) errs.push('abdução/adução nunca com dropset');
+  // Sem isolamentos de glúteos
+  if (slots.some((s) => (exOf(s).muscles || [])[0] === 'glutes' && exOf(s).type === 'Isolamento')) errs.push('sem isolamentos de glúteos');
   // Gémeos e core só nos dias de pernas
   if (!LEG_DAYS.includes(dow) && slots.some((s) => ['calves', 'abs', 'obliques'].includes((exOf(s).muscles || [])[0])))
     errs.push('gémeos e core só nos dias de pernas');
@@ -481,7 +501,7 @@ function orderKey(slot) {
   if (m === 'abs' || m === 'obliques') return 5;
   if (heavyPattern(slot)) return 0;
   if (m === 'lowerback') return 4;
-  if (ex.type === 'Composto' && movePattern(ex)) return 1;
+  if (ex.type === 'Composto' && movePattern(ex) && !ex.light) return 1;
   return BIG_MUSCLES.includes(m) ? 2 : 3;
 }
 const sortDay = (slots) => slots.map((s, j) => [orderKey(s), j, s]).sort((a, b) => a[0] - b[0] || a[1] - b[1]).map((x) => x[2]);
@@ -588,7 +608,8 @@ const VOL_GROUPS = {
 const VOL_MIN = 10, VOL_MAX = 20;
 // Gémeos e core só nos dias de pernas: sem passar das 18 séries por treino,
 // o mínimo que cabe é 6 por semana (escolha do utilizador a confirmar).
-const VOL_MIN_OF = { Gémeos: 6, Core: 6 };
+// Glúteos: trabalhados pelos agachamentos, split squats e curls; sem mínimo de séries diretas.
+const VOL_MIN_OF = { Gémeos: 6, Core: 6, Glúteos: 0 };
 const volMin = (g) => VOL_MIN_OF[g] ?? VOL_MIN;
 const VOL_OF = Object.fromEntries(Object.entries(VOL_GROUPS).flatMap(([g, ms]) => ms.map((m) => [m, g])));
 function exerciseVolume(name) {
@@ -611,6 +632,8 @@ function volumeProblems(plan) {
     .map(([g, n]) => `${g}: ${kgStr(n)} séries por semana (tem de ficar entre ${volMin(g)} e ${VOL_MAX})`);
 }
 
+const needsQuadLight = (plan) => weeklyVolume(plan).Quadríceps < volMin('Quadríceps');
+
 function planProblems(plan) {
   const out = {};
   for (const dow of [1, 2, 3, 4, 5]) { const e = dayProblems(dow, plan.days[dow] || []); if (e.length) out[dow] = e; }
@@ -629,10 +652,10 @@ const planIsValid = (plan) => !Object.keys(planProblems(plan)).length;
 // GERADOR: escolhe exercícios para cada vaga dos moldes, sem repetir
 // nenhum exercício do plano anterior nem repetir dentro do mesmo plano.
 // Cada dia é sorteado de novo até cumprir as regras (dayProblems).
-function generateDay(dow, used, exclude, soft, stagnant = new Set()) {
+function generateDay(dow, used, exclude, soft, stagnant = new Set(), tmpl = TEMPLATES[dow]) {
   for (let attempt = 0; attempt < 60; attempt++) {
     const taken = new Set(used);
-    const slots = TEMPLATES[dow].map((t) => {
+    const slots = tmpl.map((t) => {
       const all = LIBRARY.filter((e) => !BANNED.test(e.name) && t.groups.some((g) => e.groups.includes(g)));
       const mine = all.filter(usable); // sem os excluídos pelo utilizador
       const pool = mine.length ? mine : all;
@@ -653,8 +676,8 @@ function generateDay(dow, used, exclude, soft, stagnant = new Set()) {
     // Precisa de pelo menos um exercício onde caiba um dropset:
     // se não houver, troca o último de hipertrofia/volume por um que dê.
     if (!slots.some((s) => canDropset(s.name, s.role, true))) {
-      TEMPLATES[dow].some((t, i) => {
-        const j = TEMPLATES[dow].length - 1 - i, tj = TEMPLATES[dow][j];
+      tmpl.some((t, i) => {
+        const j = tmpl.length - 1 - i, tj = tmpl[j];
         if (tj.role === 'forca') return false;
         const pool = LIBRARY.filter((e) => usable(e) && !taken.has(e.name) && tj.groups.some((g) => e.groups.includes(g)) && canDropset(e.name, tj.role));
         if (!pool.length) return false;
@@ -686,6 +709,11 @@ function generatePlan(idx, avoid = [], keep = {}, base = null) {
     const used = new Set(Object.values(keep).flat().map((s) => s.name));
     const days = {};
     for (const dow of [1, 2, 3, 4, 5]) days[dow] = keep[dow] || generateDay(dow, used, exclude, soft, stagnant);
+    // Terça: composto leve de quadríceps só se faltar volume semanal de quadríceps
+    if (!keep[2] && needsQuadLight({ days })) {
+      days[2].forEach((x) => used.delete(x.name));
+      days[2] = generateDay(2, used, exclude, soft, stagnant, TUE_QUAD_LIGHT);
+    }
     const plan = { n: idx + 1, start: planStart(idx), days, createdAt: todayIso(), rules: RULES_VERSION };
     if (!planIsValid(plan)) continue; // validação final antes de mostrar
     const redo = [1, 2, 3, 4, 5].filter((d) => !keep[d]);
@@ -748,6 +776,7 @@ function canDropset(name, role, allowCore = false) {
   if ((db.noDrop || []).includes(name)) return false; // "Sem dropset aqui"
   if (!dropPossible(name)) return false;              // -25% ficava abaixo do peso mínimo
   if (ex.muscles.includes('lowerback')) return false; // lombar: nunca até à falha
+  if (ex.muscles.some((m) => m === 'abductors' || m === 'adductors')) return false; // abdução/adução: nunca
   if (ex.muscles.some((m) => m === 'abs' || m === 'obliques')) {
     // abdominais só como último recurso, e só crunch em máquina/polia (nunca anti-rotação)
     return allowCore && ex.type === 'Isolamento' && ex.equip !== 'Halteres' && !ex.tempo;
@@ -2335,7 +2364,7 @@ function volumeCard(plan) {
   }).join('');
   return `<div class="card" id="volume">
     <h2>Séries por músculo (semana)</h2>
-    <p class="small muted" style="margin-top:0">Alvo: ${VOL_MIN}–${VOL_MAX} séries por semana (gémeos e core: ${VOL_MIN_OF.Gémeos}–${VOL_MAX}, só nos dias de pernas), na zona sombreada. Músculos secundários dos compostos contam meia série.</p>
+    <p class="small muted" style="margin-top:0">Alvo: ${VOL_MIN}–${VOL_MAX} séries por semana (gémeos e core: ${VOL_MIN_OF.Gémeos}–${VOL_MAX}, só nos dias de pernas; glúteos sem mínimo, trabalhados pelos agachamentos e curls), na zona sombreada. Músculos secundários dos compostos contam meia série.</p>
     ${rows}
   </div>`;
 }

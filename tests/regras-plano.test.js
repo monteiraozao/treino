@@ -21,7 +21,7 @@ const APP = 'file://' + path.resolve(__dirname, '..', 'index.html');
 function checkPlans(n) {
   const L = Object.fromEntries(LIBRARY.map((e) => [e.name, e]));
   // Excluídos: elevações de glúteos, walking lunges, dobradiça com carga (dor na lombar), leg press
-  const EXCLUDED = /thrust|bridge|hip raise|walking lunge|deadlift|\brdl\b|stiff|good morning|leg press/i;
+  const EXCLUDED = /thrust|bridge|hip raise|glute kickback|cable kickback|walking lunge|deadlift|\brdl\b|stiff|good morning|leg press/i;
   // Variações do mesmo movimento (verificador próprio do teste)
   const FAM = [[/leg extension/i, 'ext'], [/lying leg curl/i, 'curl-d'], [/seated leg curl/i, 'curl-s'], [/standing leg curl/i, 'curl-p'],
     [/straight-arm/i, 'sa'], [/pulldown/i, 'pd'], [/pushdown/i, 'push'], [/overhead.*triceps|triceps.*overhead/i, 'oh'], [/hammer/i, 'ham'],
@@ -59,7 +59,7 @@ function checkPlans(n) {
     }
     for (const [g, n] of Object.entries(vol)) {
       volStats[g] ||= { min: 99, max: 0 }; volStats[g].min = Math.min(volStats[g].min, n); volStats[g].max = Math.max(volStats[g].max, n);
-      const min = g === 'Gémeos' || g === 'Core' ? 6 : 10; // gémeos e core só nas pernas: mínimo 6
+      const min = g === 'Glúteos' ? 0 : g === 'Gémeos' || g === 'Core' ? 6 : 10; // gémeos e core só nas pernas: 6; glúteos sem mínimo direto
       if (n < min || n > 20) fails.push(`plano ${k + 1}: ${g} com ${n} séries por semana`);
     }
     if (!sampleVol) sampleVol = vol;
@@ -82,9 +82,21 @@ function checkPlans(n) {
       if (hi.filter(legHeavy).length > 1) bad('2 variações de peso morto');
       if (sq.length && hi.length) bad('agachamento e peso morto no mesmo dia');
       if ((dow === 2 || dow === 5) && !day.some((s) => L[s.name].groups.includes('core_stab'))) bad('dia de pernas sem core de estabilidade');
+      // Sem isolamentos de glúteos; abdução/adução: no máximo 1 por dia, 2–3 séries, sem dropset
+      if (day.some((s) => L[s.name].muscles[0] === 'glutes' && L[s.name].type === 'Isolamento')) bad('isolamento de glúteos');
+      const hip = day.filter((s) => ['abductors', 'adductors'].includes(L[s.name].muscles[0]));
+      if (hip.length > 1) bad('abdução e adução no mesmo dia');
+      if (hip.some((s) => s.sets < 2 || s.sets > 3)) bad('abdução/adução fora de 2–3 séries');
+      if (hip.some((s) => s.drop)) bad('abdução/adução com dropset');
       if (dow === 2) {
-        if (!/leg curl|pull through/i.test(names[0])) bad('principal de terça não é leg curl/pull-through');
-        if (sq.length) bad('agachamento na terça');
+        if (!/^Lever (Lying|Seated) Leg Curl$/.test(names[0]) || day[0].role !== 'forca' || day[0].sets !== 4) bad('principal de terça não é leg curl pesado deitado/sentado com 4 séries');
+        const curls = names.filter((x) => /leg curl/i.test(x));
+        const kind = (x) => (/lying/i.test(x) ? 'd' : /seated/i.test(x) ? 's' : 'p');
+        if (curls.length !== 2 || kind(curls[0]) === kind(curls[1])) bad('terça sem 2.º leg curl de outro tipo');
+        if (!day.some((s) => /leg extension/i.test(s.name) && s.sets === 3)) bad('terça sem leg extension de 3 séries');
+        if (!names.includes('45° Hyperextension')) bad('terça sem 45° hyperextension');
+        if (sq.some((s) => !L[s.name].light)) bad('agachamento pesado na terça');
+        if (sq.length) bad('composto leve de quadríceps sem faltar volume');
         if (names.some((x) => /hyperextension/i.test(x) && L[x].equip !== 'Peso corporal')) bad('hiperextensão com carga');
         if (!day.some((s) => L[s.name].muscles[0] === 'quads' && L[s.name].equip === 'Máquina' && L[s.name].type === 'Isolamento')) bad('terça sem quadríceps leve em máquina');
         mains[2][names[0]] = (mains[2][names[0]] || 0) + 1;
@@ -99,6 +111,7 @@ function checkPlans(n) {
         const e = L[s.name];
         if (!['Máquina', 'Polia', 'Halteres'].includes(e.equip) || s.role === 'forca') bad(`dropset proibido em ${s.name}`);
       }
+      if (dow === 5 && names.some((x) => /leg press/i.test(x))) bad('leg press na sexta');
       if (dow === 5) { if (!SQUAT.has(names[0])) bad('principal de sexta não é agachamento'); if (hi.length) bad('peso morto na sexta'); mains[5][names[0]] = (mains[5][names[0]] || 0) + 1; }
       // Ordem: compostos pesados → compostos → isolamentos grandes → pequenos → lombar → core
       const rank = (s) => { const e = L[s.name], m = e.muscles[0];
@@ -184,7 +197,14 @@ function checkPlans(n) {
   const dropMin = { cableCurl: canDropset('Cable Curl', 'volume'), cableLat: canDropset('Cable Lateral Raise', 'volume'), lat: canDropset('Lateral Raise', 'volume'),
     barbell: canDropset('Barbell Curl', 'volume'), forca: canDropset('Lever Lying Leg Curl', 'forca') };
   db.minW = {}; db.exercises = {};
-  return { fails, mains, libExcluded, sample, sampleVol, volStats, dropMin, angles, upperRows, pullRows };
+  // Terça com composto leve (só quando falta volume de quadríceps)
+  const qd = generateDay(2, new Set(), new Set(), new Set(), new Set(), TUE_QUAD_LIGHT);
+  const fri = generateDay(5, new Set(qd.map((s) => s.name)), new Set(), new Set());
+  const quadLight = { names: qd.map((s) => s.name), light: qd.filter((s) => LIB[s.name].light).map((s) => s.name), problems: dayProblems(2, qd),
+    notFriday: !fri.some((s) => qd.some((q) => q.name === s.name)), sets: qd.reduce((t, s) => t + s.sets, 0),
+    trigger: needsQuadLight({ days: { 2: [], 5: [{ name: 'Lever Leg Extension', sets: 3 }] } }),
+    noTrigger: !needsQuadLight({ days: { 2: [{ name: 'Single-Leg Leg Extension', sets: 3 }], 5: [{ name: 'Full Squat', sets: 4 }, { name: 'Lever Leg Extension', sets: 3 }] } }) };
+  return { fails, mains, libExcluded, sample, sampleVol, volStats, dropMin, angles, upperRows, pullRows, quadLight };
 }
 
 (async () => {
@@ -200,7 +220,11 @@ function checkPlans(n) {
     console.log(`Violações: ${r.fails.length}`);
     r.fails.slice(0, 20).forEach((f) => console.log('  ✗ ' + f));
     console.log(`Exercícios excluídos ainda na biblioteca: ${r.libExcluded.length ? r.libExcluded.join(', ') : 'nenhum'}`);
-    console.log('Principal de terça (posteriores sem lombar):', JSON.stringify(r.mains[2]));
+    console.log('Principal de terça (leg curl pesado):', JSON.stringify(r.mains[2]));
+    const ql = r.quadLight;
+    const qlOk = ql.light.length === 1 && /Bulgarian|Goblet/.test(ql.light[0]) && !ql.problems.length && ql.notFriday && ql.sets >= 15 && ql.sets <= 18 && ql.trigger && ql.noTrigger;
+    console.log(`Terça com composto leve (só se faltar quadríceps): ${ql.names.join(' | ')} → ${qlOk ? 'certo' : 'ERRADO ' + JSON.stringify(ql)}`);
+    if (!qlOk) ok = false;
     const dm = r.dropMin;
     const dmOk = !dm.cableCurl && !dm.cableLat && dm.lat && !dm.barbell && !dm.forca;
     console.log(`Dropset possível? polia 2,5 kg: ${dm.cableLat ? 'sim' : 'não'} · polia 5 kg com mínimo 5 kg: ${dm.cableCurl ? 'sim' : 'não'} · halteres 2 kg: ${dm.lat ? 'sim' : 'não'} · barra: ${dm.barbell ? 'sim' : 'não'} · força: ${dm.forca ? 'sim' : 'não'} → ${dmOk ? 'certo' : 'ERRADO'}`);
