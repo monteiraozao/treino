@@ -1760,6 +1760,7 @@ function finishWorkout(draft) {
     plan: planIndex(draft.date) + 1, week: weekInPlan(draft.date), entries, changes, prs,
     warmup: (draft.warmup || []).filter(Boolean).length,
     stretch: (draft.stretch || []).filter(Boolean).length,
+    routineNames: [...((getPlan(planIndex(draft.date)).warmup || {})[draft.dow] || []), ...((getPlan(planIndex(draft.date)).stretch || {})[draft.dow] || [])],
     cardio: draft.cardio && draft.cardio.done ? { machine: draft.cardio.machine, min: num(draft.cardio.min) || 0 } : null,
   };
   db.sessions.push(session);
@@ -2017,37 +2018,74 @@ function renderTreino() {
 const dateOfDow = (dow) => addDays(isoDate(mondayOf(new Date())), (dow + 6) % 7); // dia desta semana (Seg–Dom)
 function seeded(seed) { let x = (seed * 2654435761) >>> 0 || 1; return () => { x ^= x << 13; x >>>= 0; x ^= x >>> 17; x ^= x << 5; x >>>= 0; return x / 4294967296; }; }
 const dayNum = (iso) => Math.round(parseDate(iso).getTime() / 864e5);
-function pickNight(day, avoid = new Set()) {
+// avoid = nomes a evitar se houver alternativa (noite anterior);
+// gym = nomes já feitos/planeados no ginásio nesse dia: nunca se repetem.
+const nightNames = (x) => [x.name, ...(x.same || [])];
+function pickNight(day, avoid = new Set(), gym = new Set()) {
   const rnd = seeded(day + 7919);
+  const inGym = (x) => nightNames(x).some((n) => gym.has(n));
+  const order = (list) => list.map((x) => [rnd(), x]).sort((a, b) => a[0] - b[0]).map((p) => p[1])
+    .sort((a, b) => avoid.has(a.name) - avoid.has(b.name));
+  const extra = order(NIGHT_ROUTINE.filter((x) => x.cat === 'outra' && !inGym(x)));
   return NIGHT_PLAN.flatMap((cat) => {
     const list = NIGHT_ROUTINE.filter((x) => x.cat === cat);
     if (list.every((x) => x.fixed)) return list;
-    return list.map((x) => [rnd(), x]).sort((a, b) => a[0] - b[0]).map((p) => p[1])
-      .sort((a, b) => avoid.has(a.name) - avoid.has(b.name)).slice(0, 1);
+    const free = order(list.filter((x) => !inGym(x)));
+    // Zona toda feita no ginásio → outra zona em falta
+    return (free.length ? free : extra.splice(0, 1)).slice(0, 1);
   });
 }
+// Nomes do aquecimento e dos alongamentos do ginásio num dia: os do treino
+// planeado (se não foi marcado "sem ginásio") e os de treinos feitos/começados.
+function gymRoutineNames(iso) {
+  const names = new Set();
+  const dows = new Set();
+  const wd = parseDate(iso).getDay();
+  if (!isRestDay(wd) && !(db.off || []).includes(iso)) dows.add(wd);
+  for (const d of Object.values(db.drafts || {})) if (d.date === iso && draftStarted(d)) dows.add(d.dow);
+  for (const s of db.sessions || []) if (s.date === iso) {
+    dows.add(s.dow);
+    for (const n of s.routineNames || []) names.add(n);
+  }
+  const idx = planIndex(iso);
+  const plan = idx >= 0 && idx <= planIndex() + 1 ? (db.plans[idx] || (idx === planIndex() ? getPlan(idx) : null)) : null;
+  if (plan) for (const dow of dows) for (const n of [...((plan.warmup || {})[dow] || []), ...((plan.stretch || {})[dow] || [])]) names.add(n);
+  return names;
+}
 function nightRoutine(iso) {
-  const day = dayNum(iso);
-  const yesterday = new Set(pickNight(day - 1, new Set(pickNight(day - 2).map((x) => x.name))).map((x) => x.name));
-  return pickNight(day, yesterday); // nunca igual à noite anterior
+  const st = (db.night || {})[iso];
+  if (st && st.names && st.names.length) { // já começada: a lista fica fixa
+    const list = st.names.map((n) => NIGHT_ROUTINE.find((x) => x.name === n));
+    if (list.every(Boolean)) return list;
+  }
+  const day = dayNum(iso), y = addDays(iso, -1);
+  const yesterday = new Set(pickNight(day - 1, new Set(pickNight(day - 2).map((x) => x.name)), gymRoutineNames(y)).map((x) => x.name));
+  return pickNight(day, yesterday, gymRoutineNames(iso)); // nunca igual à noite anterior nem ao ginásio
 }
 const nightMins = (list) => Math.round(list.reduce((t, x) => t + x.secs + 15, 0) / 60);
 const nightState = (iso) => ((db.night ||= {})[iso] ||= { done: [] });
+// Ao marcar/saltar o 1.º, guarda a lista para não mudar a meio da noite
+function nightLock(iso) { const st = nightState(iso); st.skip ||= []; if (!st.names) st.names = nightRoutine(iso).map((x) => x.name); return st; }
 function nightCard(iso) {
-  const list = nightRoutine(iso), st = nightState(iso);
+  const list = nightRoutine(iso), st = nightState(iso), skip = st.skip || [];
   const done = list.filter((_, i) => st.done[i]).length;
-  const CAT = { toracica: 'Torácica', anca: 'Anca', flexores: 'Flexores da anca', posteriores: 'Posteriores', peito: 'Peito e ombros', core: 'Core' };
+  const skipped = list.filter((_, i) => !st.done[i] && skip[i]).length;
+  const gym = gymRoutineNames(iso).size > 0;
+  const CAT = { toracica: 'Torácica', anca: 'Anca', flexores: 'Flexores da anca', posteriores: 'Posteriores', peito: 'Peito e ombros', core: 'Core', outra: 'Outra zona' };
   const items = list.map((x, i) => {
-    const btn = `<button class="btn btn-sm play" data-action="night-timer" data-iso="${iso}" data-i="${i}" data-secs="${x.secs}" data-side="${x.side ? 1 : 0}">▶ ${fmtSec(x.secs)}</button>`;
-    return `<div class="routine ${st.done[i] ? 'done' : ''}">
+    const sk = !st.done[i] && skip[i];
+    const btn = sk ? '' : `<button class="btn btn-sm play" data-action="night-timer" data-iso="${iso}" data-i="${i}" data-secs="${x.secs}" data-side="${x.side ? 1 : 0}">▶ ${fmtSec(x.secs)}</button>`;
+    const skipBtn = st.done[i] ? '' : `<button class="btn btn-sm skip-btn" data-action="night-skip" data-iso="${iso}" data-i="${i}">${sk ? 'Desfazer' : 'Saltar'}</button>`;
+    return `<div class="routine ${st.done[i] ? 'done' : ''} ${sk ? 'skipped' : ''}">
       <button class="tick" data-action="night-tick" data-iso="${iso}" data-i="${i}" aria-label="Marcar como feito">✓</button>
-      <div class="routine-txt"><span class="tag">${CAT[x.cat]}</span> <b>${esc(x.name)}</b> <span class="dose">${esc(x.dose)}</span><p>${esc(x.desc)}</p></div>${btn}
+      <div class="routine-txt"><span class="tag">${CAT[x.cat]}</span> <b>${esc(x.name)}</b> <span class="dose">${sk ? 'saltado' : esc(x.dose)}</span>${sk ? '' : `<p>${esc(x.desc)}</p>`}</div><div class="routine-btns">${btn}${skipBtn}</div>
     </div>`;
   }).join('');
+  const end = done === list.length ? ' · 🌸 rotina completa, bom descanso!' : done + skipped === list.length ? ' · rotina terminada, bom descanso!' : '';
   return `<div class="card routine-card">
       <div class="row"><h2 style="margin:0">🌙 Rotina da noite</h2><span class="spacer"></span><span class="tag">~${nightMins(list)} min · em casa</span></div>
-      <p class="small muted" style="margin:4px 0 6px">Todos os dias, antes de dormir, separada do treino. Torácica e anca todas as noites; posteriores, flexores da anca, peito/ombros e core variam de dia para dia. Movimentos calmos, alongamentos de 30–45 s, nada intenso.</p>
-      <p class="small"><b>${done}/${list.length}</b> feitos${done === list.length ? ' · 🌸 rotina completa, bom descanso!' : ''}</p>
+      <p class="small muted" style="margin:4px 0 6px">Todos os dias, antes de dormir, separada do treino. Torácica e anca todas as noites; posteriores, flexores da anca, peito/ombros e core variam de dia para dia${gym ? ', sem repetir o aquecimento nem os alongamentos do ginásio de hoje' : ''}. Movimentos calmos, alongamentos de 30–45 s, nada intenso.</p>
+      <p class="small"><b>${done}/${list.length}</b> feitos${skipped ? ` · ${skipped} ${skipped === 1 ? 'saltado' : 'saltados'}` : ''}${end}</p>
       ${items}
     </div>`;
 }
@@ -2943,15 +2981,20 @@ main.addEventListener('click', (ev) => {
     save();
   }
   if (a === 'night-tick') {
-    const st = nightState(el.dataset.iso), i = Number(el.dataset.i);
-    st.done[i] = !st.done[i]; save(); render();
+    const st = nightLock(el.dataset.iso), i = Number(el.dataset.i);
+    st.done[i] = !st.done[i]; st.skip[i] = false; save(); render();
+    return;
+  }
+  if (a === 'night-skip') { // passa à frente sem contar como feito
+    const st = nightLock(el.dataset.iso), i = Number(el.dataset.i);
+    st.skip[i] = !st.skip[i]; st.done[i] = false; save(); render();
     return;
   }
   if (a === 'night-timer') {
     unlockAudio();
     const iso2 = el.dataset.iso, i = Number(el.dataset.i), side = el.dataset.side === '1';
     startTimer(Number(el.dataset.secs), side ? 'Noite · lado 1' : 'Rotina da noite', {
-      mid: side, onDone: () => { nightState(iso2).done[i] = true; save(); if (ui.tab === 'noite') render(); },
+      mid: side, onDone: () => { const st = nightLock(iso2); st.done[i] = true; st.skip[i] = false; save(); if (ui.tab === 'noite') render(); },
     });
     return;
   }

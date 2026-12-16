@@ -68,6 +68,10 @@ const STRETCHES = [
 // Fixos todas as noites: torácica (open books, cat-cow) e anca (90/90,
 // círculos de anca). Mais 1 de posteriores, 1 de flexores da anca, 1 de
 // peito/ombros e 1 de core para a postura, que variam de dia para dia.
+// Nos dias de treino não repete o que já está no aquecimento ou nos
+// alongamentos do ginásio: escolhe outro da mesma zona e, se a zona não
+// tiver alternativa, um da categoria 'outra' (zonas que costumam faltar).
+// same = nomes do mesmo exercício noutras listas (ex. banco ≈ degrau).
 // secs = tempo do temporizador (side = por lado, com aviso a meio).
 const NIGHT_ROUTINE = [
   // Torácica (fixos)
@@ -79,10 +83,12 @@ const NIGHT_ROUTINE = [
   // Posteriores (1 por noite)
   { name: 'Isquiotibiais deitado com elástico', cat: 'posteriores', secs: 80, side: true, dose: '40 s por lado', desc: 'Deitado de costas, elástico (ou toalha) no pé, sobe a perna esticada até sentir alongar. Costas no chão.' },
   { name: 'Isquiotibiais sentado', cat: 'posteriores', secs: 80, side: true, dose: '40 s por lado', desc: 'Perna esticada à frente, a outra dobrada. Inclina o tronco a partir da anca, costas direitas.' },
-  { name: 'Isquiotibiais em pé com pé num degrau', cat: 'posteriores', secs: 80, side: true, dose: '40 s por lado', desc: 'Calcanhar num degrau ou cadeira baixa, perna esticada, inclina o tronco à frente com as costas direitas.' },
+  { name: 'Isquiotibiais em pé com pé num degrau', cat: 'posteriores', same: ['Isquiotibiais em pé com pé no banco'], secs: 80, side: true, dose: '40 s por lado', desc: 'Calcanhar num degrau ou cadeira baixa, perna esticada, inclina o tronco à frente com as costas direitas.' },
+  { name: 'Isquiotibiais na ombreira da porta', cat: 'posteriores', secs: 80, side: true, dose: '40 s por lado', desc: 'Deitado de costas numa porta aberta: uma perna esticada no chão, a outra esticada apoiada na ombreira. Aproxima-te até sentir alongar, sem esforço.' },
   // Flexores da anca (1 por noite)
   { name: 'Couch stretch', cat: 'flexores', secs: 80, side: true, dose: '40 s por lado', desc: 'Joelho de trás junto à parede ou sofá, pé apoiado atrás. Tronco direito e aperta o glúteo.' },
   { name: 'Flexor da anca ajoelhado', cat: 'flexores', secs: 80, side: true, dose: '40 s por lado', desc: 'Um joelho no chão (com uma almofada), aperta o glúteo desse lado e empurra a anca para a frente.' },
+  { name: 'Flexor da anca na beira da cama', cat: 'flexores', secs: 80, side: true, dose: '40 s por lado', desc: 'Deitado de costas na beira da cama, abraça um joelho ao peito e deixa a outra perna cair para fora da cama, descontraída.' },
   { name: 'Afundo baixo com braço acima', cat: 'flexores', secs: 80, side: true, dose: '40 s por lado', desc: 'Afundo baixo, braço do lado do joelho de trás esticado por cima da cabeça, inclina ligeiramente para o outro lado.' },
   // Peito e ombros (1 por noite)
   { name: 'Alongamento de peito na porta', cat: 'peito', secs: 80, side: true, dose: '40 s por lado', desc: 'Antebraço na ombreira, cotovelo à altura do ombro, roda o corpo para o lado oposto.' },
@@ -92,6 +98,11 @@ const NIGHT_ROUTINE = [
   // Core para a postura (1 por noite)
   { name: 'Dead bug', cat: 'core', secs: 75, dose: '2 × 6 por lado, lento', desc: 'Deitado de costas, braços para o teto e joelhos a 90°. Estica o braço e a perna opostos devagar, com a lombar sempre colada ao chão.' },
   { name: 'Bird dog', cat: 'core', secs: 75, dose: '6 por lado (pausa 2 s)', desc: 'De quatro apoios, estica o braço e a perna opostos até ficarem alinhados com as costas, sem rodar a anca; pausa 2 s e volta.' },
+  // Outras zonas (só quando a zona do dia já foi feita no ginásio)
+  { name: 'Rotação da coluna deitado', cat: 'outra', secs: 80, side: true, dose: '40 s por lado', desc: 'Deitado de costas, braços em T. Leva os joelhos dobrados para um lado com os ombros no chão; respira fundo.' },
+  { name: 'Adutores em sapo', cat: 'outra', secs: 45, dose: '45 s', desc: 'De quatro apoios, afasta os joelhos devagar com os pés para fora e leva a anca para trás até sentir a parte de dentro das coxas.' },
+  { name: 'Gémeos num degrau', cat: 'outra', secs: 80, side: true, dose: '40 s por lado', desc: 'Ponta do pé num degrau, deixa o calcanhar descer devagar com a perna esticada. Segura-te ao corrimão.' },
+  { name: 'Dorsal ajoelhado na cama ou cadeira', cat: 'outra', secs: 45, dose: '45 s', desc: 'Ajoelhado, cotovelos apoiados na beira da cama ou numa cadeira, deixa o peito descer entre os braços com as costas direitas.' },
 ];
 const NIGHT_PLAN = ['toracica', 'anca', 'posteriores', 'flexores', 'peito', 'core'];
 

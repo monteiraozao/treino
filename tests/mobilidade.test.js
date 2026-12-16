@@ -55,6 +55,21 @@ const APP = 'file://' + path.resolve(__dirname, '..', 'index.html');
       db.sessions.push({ id: 't', date: addDays(mon, 1), dow: 2, entries: [], warmup: 2, stretch: 0 });
       out.days = mobilityCard().match(/<b>(\d)\/7<\/b>/)[1];
       out.rir = /O que é o RIR/.test(document.body.innerHTML);
+      // Dias de treino: a noite não repete o aquecimento nem os alongamentos do ginásio
+      out.overlap = []; out.gymDays = 0;
+      for (let d = -7; d < 28; d++) {
+        const iso = addDays(base, d), gym = gymRoutineNames(iso);
+        if (gym.size) out.gymDays++;
+        const rep = nightRoutine(iso).filter((x) => nightNames(x).some((n) => gym.has(n)));
+        if (rep.length) out.overlap.push([iso, rep.map((x) => x.name)]);
+      }
+      // Zona toda feita no ginásio → alternativa de outra zona
+      const flex = new Set(NIGHT_ROUTINE.filter((x) => x.cat === 'flexores').map((x) => x.name));
+      const alt = pickNight(dayNum(base), new Set(), flex);
+      out.other = alt.length === 8 && alt[5].cat === 'outra' && !alt.some((x) => flex.has(x.name));
+      // Exemplo: peito na porta no ginásio → outro de peito/ombros à noite
+      const door = pickNight(dayNum(base), new Set(), new Set(['Alongamento de peito na porta']));
+      out.door = door[6].cat === 'peito' && door[6].name !== 'Alongamento de peito na porta';
       return out;
     });
     check(r.warm, 'Aquecimento: os 3 exercícios de pé de cada tipo de dia (Upper/Push, Pull, Lower/Legs)');
@@ -65,6 +80,9 @@ const APP = 'file://' + path.resolve(__dirname, '..', 'index.html');
     check(r.migrated, 'Plano em curso passa para o aquecimento e alongamentos novos');
     check(r.days === '2', `Progresso conta a rotina da noite nos dias de mobilidade (${r.days}/7)`);
     check(!r.rir, 'Sem a explicação do RIR');
+    check(r.gymDays > 0 && !r.overlap.length, `Noite sem repetir o ginásio do dia (${r.gymDays} dias de treino) ${JSON.stringify(r.overlap)}`);
+    check(r.other, 'Zona toda feita no ginásio: a noite escolhe outra zona');
+    check(r.door, 'Peito na porta no ginásio: à noite outro de peito/ombros');
 
     // Separador Noite: marcar um exercício e ver o contador
     await page.click('.tabbar button[data-tab="noite"]');
@@ -73,6 +91,12 @@ const APP = 'file://' + path.resolve(__dirname, '..', 'index.html');
     await page.click('#view-noite .routine .tick');
     const after = await page.textContent('#view-noite .routine-card .small b');
     check(before === '0/8' && after === '1/8', `Separador Noite: marcar feito (${before} → ${after})`);
+    const names1 = await page.$$eval('#view-noite .routine b', (bs) => bs.map((b) => b.textContent).join());
+    await page.click('#view-noite [data-action="night-skip"] >> nth=0');
+    const sk = await page.evaluate(() => ({ txt: document.querySelector('#view-noite .routine-card p.small:not(.muted)').textContent, cls: document.querySelectorAll('#view-noite .routine.skipped').length, st: db.night[todayIso()] }));
+    check(/^1\/8 feitos · 1 saltado/.test(sk.txt) && sk.cls === 1 && !sk.st.done.filter(Boolean).includes(undefined) && sk.st.done.filter(Boolean).length === 1, `Saltar não conta como feito (${sk.txt})`);
+    const names2 = await page.$$eval('#view-noite .routine b', (bs) => bs.map((b) => b.textContent).join());
+    check(names1 === names2 && sk.st.names.join() === names1, 'Lista da noite fica fixa depois de começar');
     await page.screenshot({ path: path.resolve(__dirname, 'noite.png'), fullPage: false });
     // Fim de semana: descanso com botão para a rotina da noite
     await page.click('.tabbar button[data-tab="treino"]');
