@@ -58,6 +58,16 @@ const TUE_QUAD_LIGHT = [
   T('volume', ['lowerback'], 2, [12, 15]),
   T('volume', ['core_stab'], 2, [8, 12]),
 ];
+// Segunda com press de ombros (sentado, com encosto): só quando o press de peito
+// da segunda é plano. Entra no lugar do isolamento de peito (empurrar≈puxar).
+const UPPER_SHOULDER = [
+  T('forca', ['press_heavy'], 4, [5, 8]),
+  T('forca', ['vpull_heavy'], 4, [5, 8]),
+  T('hiper', ['row_hyp'], 3, [8, 12]),
+  T('hiper', ['shoulder_press'], 3, [8, 12]),
+  T('volume', ['biceps'], 2, [10, 15]),
+  T('volume', ['triceps_iso'], 2, [10, 15]),
+];
 const TEMPLATES = {
   // Volume semanal: 10–20 séries por grupo (gémeos e core: mínimo 6, ver VOL_MIN_OF).
   // Gémeos e core SÓ nos dias de pernas. Sem dobradiça com carga nem leg press.
@@ -83,14 +93,14 @@ const TEMPLATES = {
     T('volume', ['lowerback'], 2, [12, 15]), // 45° hyperextension só com peso do corpo, controlada
     T('volume', ['core_stab'], 2, [8, 12]),  // estabilidade da coluna: dead bug, prancha RKC/com peso, ab wheel, body saw
   ],
-  3: [ // Push — 17 séries. Máx. 2 pressões compostas; isolamento de peito,
-       // lateral e tríceps (2 isolamentos de 2 séries, ou 1 de 3)
+  3: [ // Push — 17 séries (2026-12-16). Press de peito de força (ângulo oposto ao
+       // de segunda), fly com o ângulo oposto ao do press, ombro lateral e
+       // 2 tríceps (1 acima da cabeça + 1 de empurrar para baixo). SEM press de ombros.
     T('forca', ['press_heavy'], 4, [5, 8]),
-    T('hiper', ['shoulder_press'], 3, [8, 12]),
     T('hiper', ['chest_iso'], 3, [10, 15]),
-    T('volume', ['lateral'], 3, [12, 15]),
-    T('volume', ['triceps_iso'], 2, [12, 15]),
-    T('volume', ['triceps_iso'], 2, [12, 15]),
+    T('volume', ['lateral'], 4, [12, 20]),
+    T('volume', ['tri_overhead'], 3, [10, 15]),
+    T('volume', ['tri_push'], 3, [10, 15]),
   ],
   4: [ // Pull — 18 séries. Máx. 2 puxadas/remadas compostas; deltoide posterior; máx. 2 de bíceps
     T('forca', ['vpull_heavy'], 4, [5, 8]),
@@ -395,7 +405,7 @@ const planNames = (plan) => (plan ? Object.values(plan.days).flat().map((s) => s
 //     movimento pesado 2 vezes (ex. 2 supinos pesados).
 // Se o plano gerado falhar, é gerado de novo.
 // ---------------------------------------------------------------------
-const RULES_VERSION = 10; // sobe quando as regras mudam: o plano atual é refeito
+const RULES_VERSION = 11; // sobe quando as regras mudam: o plano atual é refeito
 const LEG_PATTERNS = ['squat', 'hinge'];
 const PATTERN_PT = { squat: 'agachamento', hinge: 'peso morto', hpress: 'supino', vpress: 'press de ombros', row: 'remada', vpull: 'puxada' };
 const DAY_PATTERN = { 2: 'ham', 5: 'squat' }; // principal obrigatório: terça leg curl/pull-through, sexta agachamento
@@ -596,11 +606,17 @@ function balanceProblems(dow, slots) {
   if (dow === 2 || dow === 5) return errs;
   // Tríceps e bíceps (em todos os dias de tronco)
   const tri = slots.filter((s) => isTricepsIso(exOf(s)));
-  if (tri.length > 2 || (tri.length === 2 && tri.some((s) => s.sets > 2)) || (tri.length === 1 && tri[0].sets > 3)) errs.push('tríceps a mais (1 isolamento até 3 séries, ou 2 de 2 séries)');
+  if (dow === 3) {
+    // Push: 2 tríceps de 3 séries, 1 acima da cabeça + 1 de empurrar para baixo
+    if (tri.length !== 2 || tri.some((s) => s.sets > 3) || !tri.some((s) => isTriOverhead(exOf(s))) || !tri.some((s) => isTriPushdown(exOf(s))))
+      errs.push('o Push tem 2 tríceps: 1 acima da cabeça + 1 de empurrar para baixo (até 3 séries cada)');
+  } else if (tri.length > 2 || (tri.length === 2 && tri.some((s) => s.sets > 2)) || (tri.length === 1 && tri[0].sets > 3)) errs.push('tríceps a mais (1 isolamento até 3 séries, ou 2 de 2 séries)');
+  const shoulderPress = slots.filter((s) => (exOf(s).groups || []).includes('shoulder_press'));
   if (count(isBiceps) > 2) errs.push('mais de 2 exercícios de bíceps');
   if (dow === 3) {
-    if (!exs[0] || !isPressComp(exs[0])) errs.push('o 1.º exercício tem de ser uma pressão composta');
-    if (count(isPressComp) > 2) errs.push('mais de 2 pressões compostas');
+    if (!exs[0] || (exs[0].muscles || [])[0] !== 'chest' || exs[0].type !== 'Composto' || slots[0].role !== 'forca') errs.push('o 1.º exercício tem de ser um press de peito de força');
+    if (count(isPressComp) > 1) errs.push('só 1 pressão composta no Push');
+    if (shoulderPress.length) errs.push('sem press de ombros no Push');
     if (!count(isChestIso)) errs.push('falta um isolamento de peito');
     if (!count(isLateral)) errs.push('falta um exercício de ombro lateral');
   }
@@ -613,7 +629,12 @@ function balanceProblems(dow, slots) {
     if (!exs[0] || !isPressComp(exs[0]) || slots[0].role !== 'forca') errs.push('o 1.º exercício tem de ser uma pressão de força');
     if (!exs[1] || !isVertPull(exs[1]) || slots[1].role !== 'forca') errs.push('o 2.º exercício tem de ser uma puxada vertical de força');
     if (!exs[2] || !isHypRow(exs[2]) || slots[2].role !== 'hiper') errs.push('o 3.º exercício tem de ser uma remada composta de hipertrofia');
-    const iso = exs.slice(3);
+    // Press de ombros (sentado, com encosto) só quando o press de peito é plano, logo a seguir à remada
+    const sp = shoulderPress.length;
+    if (sp > 1) errs.push('mais de 1 press de ombros');
+    if (sp && (!exs[0] || chestAngle(exs[0]) !== 'plano')) errs.push('press de ombros só quando o press de peito é plano');
+    if (sp && !(exs[3] && (exs[3].groups || []).includes('shoulder_press'))) errs.push('o press de ombros vem logo a seguir à remada');
+    const iso = exs.slice(sp ? 4 : 3);
     if (iso.some((e) => isPressComp(e) || isPullComp(e))) errs.push('depois da remada só isolamentos');
     if (iso.length < 2 || iso.length > 3) errs.push('o Upper tem de acabar com 2–3 isolamentos');
     if (iso.some((e) => !['chest', 'shoulders', 'biceps', 'triceps'].includes((e.muscles || [])[0]))) errs.push('os isolamentos do Upper são de peito, ombro ou braços');
@@ -739,6 +760,12 @@ function generatePlan(idx, avoid = [], keep = {}, base = null) {
     const days = {};
     for (const dow of [1, 2, 3, 4, 5]) days[dow] = keep[dow] || generateDay(dow, used, exclude, soft, stagnant);
     // Terça: composto leve de quadríceps só se faltar volume semanal de quadríceps
+    // Segunda com press de peito plano: metade das vezes entra um press de ombros sentado
+    const m1 = mainChestOf(days[1]);
+    if (!keep[1] && m1 && chestAngle(exOf(m1)) === 'plano' && Math.random() < 0.5) {
+      const alt = (() => { try { days[1].forEach((x) => used.delete(x.name)); return generateDay(1, used, exclude, soft, stagnant, UPPER_SHOULDER); } catch (e) { return null; } })();
+      if (alt) days[1] = alt; else days[1].forEach((x) => used.add(x.name));
+    }
     if (!keep[2] && needsQuadLight({ days })) {
       days[2].forEach((x) => used.delete(x.name));
       days[2] = generateDay(2, used, exclude, soft, stagnant, TUE_QUAD_LIGHT);
@@ -999,49 +1026,6 @@ function replaceSlot(idx, dow, i, opts = {}) {
   plan.days[dow] = sortDay(plan.days[dow]);
   return ex;
 }
-// Regras de 2026-12-16 aplicadas ao plano em curso SEM o refazer (séries, reps e pesos ficam):
-//  1. press de ombros de pé (lombar) → press sentado com encosto;
-//  2. principal de peito de quarta com o mesmo ângulo que o de segunda → o ângulo oposto
-//     (e o isolamento de peito de quarta, se ficar com o mesmo ângulo do novo principal).
-const SEATED_PRESS = ['Dumbbell Seated Shoulder Press', 'Seated Shoulder Press', 'Smith Overhead Press', 'Arnold Press', 'Lever Shoulder Press', 'Cable Shoulder Press', 'Seated Barbell Shoulder Press'];
-function fixChestShoulder(idx) {
-  const plan = db.plans[idx];
-  let changed = false;
-  for (const dow of [1, 2, 3, 4, 5]) for (const s of plan.days[dow] || []) {
-    const old = RETIRED[s.name];
-    if (LIB[s.name] || !old || !old.groups.includes('shoulder_press')) continue;
-    const used = new Set(planNames(plan));
-    const now = dayProblems(dow, plan.days[dow]).length; // pode haver outro problema (peito) que se resolve a seguir
-    const to = SEATED_PRESS.find((n) => LIB[n] && usable(LIB[n]) && !used.has(n) && dayProblems(dow, sortDay(plan.days[dow].map((x) => (x === s ? { ...x, name: n } : x)))).length < now);
-    if (to) { s.name = to; plan.days[dow] = sortDay(plan.days[dow]); changed = true; }
-  }
-  const mon = mainChestOf(plan.days[1]), wed = mainChestOf(plan.days[3]);
-  if (!mon || !wed || chestAngle(exOf(mon)) !== chestAngle(exOf(wed))) return changed;
-  const want = chestAngle(exOf(wed)) === 'inclinado' ? 'plano' : 'inclinado';
-  const used = new Set(planNames(plan));
-  const w = exOf(wed);
-  const ok = (e) => usable(e) && !used.has(e.name);
-  // Mesmo equipamento e mesmo grupo primeiro (Smith Incline → Smith Bench Press)
-  const presses = LIBRARY.filter((e) => ok(e) && e.type === 'Composto' && e.muscles[0] === 'chest' && chestAngle(e) === want && e.groups.some((g) => w.groups.includes(g)))
-    .sort((a, b) => (a.equip !== w.equip) - (b.equip !== w.equip) || /decline/i.test(a.name) - /decline/i.test(b.name));
-  const day = plan.days[3];
-  const iso = day.find((s) => isChestIso(exOf(s)));
-  // Isolamento novo: inclinado → de preferência polia inclinada ou de baixo para cima (pedido do utilizador)
-  const PREF_ISO = want === 'plano' ? ['Incline Cable Fly', 'Low-to-High Cable Fly'] : ['Cable Crossover', 'Lever Pec Deck Fly'];
-  const isoRank = (e) => { const i = PREF_ISO.indexOf(e.name); return i >= 0 ? i : 10 + (e.equip !== exOf(iso).equip); };
-  const isoOpts = iso ? [iso.name, ...LIBRARY.filter((e) => ok(e) && isChestIso(e) && e.groups.includes('chest_iso') && chestAngle(e) !== want)
-    .sort((a, b) => isoRank(a) - isoRank(b)).map((e) => e.name)] : [null];
-  for (const p of presses) for (const io of isoOpts) {
-    const nd = sortDay(day.map((s) => (s === wed ? { ...s, name: p.name } : iso && s === iso ? { ...s, name: io } : s)));
-    const test = { ...plan, days: { ...plan.days, 3: nd } };
-    if (dayProblems(3, nd).length || volumeProblems(test).length || weekRuleProblems(test).length) continue;
-    wed.name = p.name; if (iso) iso.name = io;
-    if (iso && iso.drop && !canDropset(iso.name, iso.role)) { delete iso.drop; if (!day.some((s) => s.drop)) addDropsets(plan, db.plans[idx - 1], [3]); }
-    plan.days[3] = sortDay(day);
-    return true;
-  }
-  return changed;
-}
 // Core: passa para a variante seguinte mais difícil, no plano atual (e nos já gerados a seguir).
 function coreNext(name) {
   const next = (LIB[name] || {}).next;
@@ -1106,7 +1090,6 @@ function getPlan(idx) {
     for (let i = first; i <= idx; i++) if (!db.plans[i]) db.plans[i] = generatePlan(i);
     save();
   }
-  if (idx >= planIndex() && fixChestShoulder(idx)) save(); // troca só o necessário (peito/ombros), sem refazer o plano
   if (idx >= planIndex() && (db.plans[idx].rules !== RULES_VERSION || !planIsValid(db.plans[idx]))) refreshPlanRules(idx);
   if (idx >= planIndex() && planNames(db.plans[idx]).some((n) => !usableName(n))) { swapUnavailable(idx); save(); }
   if (!db.plans[idx].warmup || (idx >= planIndex() && db.plans[idx].routinesV !== ROUTINES_VERSION)) { // planos antigos
