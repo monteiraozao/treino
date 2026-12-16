@@ -16,8 +16,8 @@ const OLD_KEY = 'planoTreino.v1';
 const DIAS = ['Domingo', 'Segunda', 'Terça', 'Quarta', 'Quinta', 'Sexta', 'Sábado'];
 const DIAS_CURTOS = ['Dom', 'Seg', 'Ter', 'Qua', 'Qui', 'Sex', 'Sáb'];
 const ORDEM_DIAS = [1, 2, 3, 4, 5, 6, 0];
-const DAY_NAMES = { 1: 'Upper', 2: 'Lower', 3: 'Push', 4: 'Pull', 5: 'Legs', 6: 'Mobilidade', 0: 'Mobilidade' };
-const WEEKEND = [6, 0]; // sábado e domingo: mobilidade em casa
+const DAY_NAMES = { 1: 'Upper', 2: 'Lower', 3: 'Push', 4: 'Pull', 5: 'Legs', 6: 'Descanso', 0: 'Descanso' };
+const WEEKEND = [6, 0]; // sábado e domingo: descanso (rotina da noite à parte)
 const WEEKS_PER_PLAN = 4;
 // Nunca: elevações de glúteos, walking lunges, dobradiça com carga (dor na lombar) e leg press
 const BANNED = /thrust|bridge|hip raise|glute kickback|walking lunge|afundos? a andar|deadlift|good morning|\bstiff|leg press|standing (military|dumbbell|shoulder|barbell) press|push press|military press/i;
@@ -268,7 +268,8 @@ function freshDb() {
     bodyweight: [], // peso corporal: [{ date, kg }]
     minW: {},       // peso mínimo do equipamento por exercício (kg), editável
     noDrop: [],     // exercícios com "Sem dropset aqui"
-    home: {},       // mobilidade em casa (fim de semana): { 'AAAA-MM-DD': { done: [bool] } }
+    home: {},       // mobilidade em casa (fim de semana, antiga): { 'AAAA-MM-DD': { done: [bool] } }
+    night: {},      // rotina da noite: { 'AAAA-MM-DD': { done: [bool] } }
     flex: [],       // teste de flexibilidade mensal: [{ date, cm }]
     excluded: [],   // exercícios excluídos ("Não tenho isto no ginásio" ou "Dói-me")
     excludedWhy: {}, // porquê: { nome: 'equip' | 'dor' }
@@ -761,17 +762,15 @@ function generatePlan(idx, avoid = [], keep = {}, base = null) {
 const DAY_TYPE = { 1: 'upper', 2: 'lower', 3: 'upper', 4: 'pull', 5: 'lower' };
 const shuffle = (arr) => arr.map((v) => [Math.random(), v]).sort((a, b) => a[0] - b[0]).map((x) => x[1]);
 const freshFirst = (arr, prev) => shuffle(arr).sort((a, b) => prev.has(a.name) - prev.has(b.name));
-// Aquecimento (~7 min): 1 torácica + 1 costas de cima + 1 anca + 1 do dia.
+// Aquecimento (3–4 min, de pé): os 3 exercícios do tipo do dia (WARMUP).
 // Alongamentos (~7 min): sempre posteriores e flexores da anca; nos dias de
 // tronco também peito/ombros; o resto (até 5) segue os músculos do dia.
-const ROUTINES_VERSION = 2; // sobe quando as regras do aquecimento/alongamentos mudam
+const ROUTINES_VERSION = 3; // sobe quando as regras do aquecimento/alongamentos mudam
 const TRUNK_DAYS = [1, 3, 4];
 function addRoutines(plan, prev, dows = [1, 2, 3, 4, 5]) {
   plan.warmup ||= {}; plan.stretch ||= {};
   for (const dow of dows) {
-    const prevW = new Set((prev && prev.warmup && prev.warmup[dow]) || []);
-    plan.warmup[dow] = ['toracica', 'costas', 'anca', 'dia'].map((cat) =>
-      freshFirst(MOBILITY.filter((m) => m.cat === cat && (cat !== 'dia' || m.type.includes(DAY_TYPE[dow]))), prevW)[0].name);
+    plan.warmup[dow] = WARMUP[DAY_TYPE[dow]].map((m) => m.name);
 
     const { prim } = dayMuscles(plan.days[dow]);
     const prevS = new Set((prev && prev.stretch && prev.stretch[dow]) || []);
@@ -1097,6 +1096,13 @@ function getPlan(idx) {
   if (idx >= planIndex() && fixChestShoulder(idx)) save(); // troca só o necessário (peito/ombros), sem refazer o plano
   if (idx >= planIndex() && (db.plans[idx].rules !== RULES_VERSION || !planIsValid(db.plans[idx]))) refreshPlanRules(idx);
   if (idx >= planIndex() && planNames(db.plans[idx]).some((n) => !usableName(n))) { swapUnavailable(idx); save(); }
+  const pl = db.plans[idx];
+  if (pl.warmup && pl.routinesV === 2 && idx >= planIndex()) { // v3: só muda o aquecimento; os alongamentos ficam
+    for (const dow of [1, 2, 3, 4, 5]) pl.warmup[dow] = WARMUP[DAY_TYPE[dow]].map((m) => m.name);
+    pl.routinesV = ROUTINES_VERSION;
+    for (const d of Object.values(db.drafts)) d.warmup = [];
+    save();
+  }
   if (!db.plans[idx].warmup || (idx >= planIndex() && db.plans[idx].routinesV !== ROUTINES_VERSION)) { // planos antigos
     addRoutines(db.plans[idx], db.plans[idx - 1]);
     for (const d of Object.values(db.drafts)) { d.warmup = []; d.stretch = []; } // os vistos eram de outra lista
@@ -1810,11 +1816,12 @@ function setHeader(title, sub, showPlan = true) {
 }
 
 function render() {
-  for (const v of ['treino', 'progresso', 'plano']) $(`#view-${v}`).hidden = ui.tab !== v;
+  for (const v of ['treino', 'noite', 'progresso', 'plano']) $(`#view-${v}`).hidden = ui.tab !== v;
   document.querySelectorAll('.tabbar button').forEach((b) => b.classList.toggle('active', b.dataset.tab === ui.tab));
   if (ui.tab === 'treino') renderTreino();
   if (ui.tab === 'progresso') renderProgresso();
   if (ui.tab === 'plano') renderPlano();
+  if (ui.tab === 'noite') renderNoite();
 }
 
 // ---------------------------------------------------------------------
@@ -1958,17 +1965,17 @@ function renderTreino() {
 
   const chips = ORDEM_DIAS.map((d) => {
     const cls = ['chip', d === dow && 'active', d === todayDow && 'today', isRestDay(d) && 'rest'].filter(Boolean).join(' ');
-    return `<button class="${cls}" data-action="pick-day" data-dow="${d}">${DIAS_CURTOS[d]}${DAY_NAMES[d] ? ' · ' + (WEEKEND.includes(d) ? 'Mob.' : DAY_NAMES[d]) : ''}</button>`;
+    return `<button class="${cls}" data-action="pick-day" data-dow="${d}">${DIAS_CURTOS[d]}${DAY_NAMES[d] ? ' · ' + (WEEKEND.includes(d) ? 'Desc.' : DAY_NAMES[d]) : ''}</button>`;
   }).join('');
 
-  if (WEEKEND.includes(dow)) { view.innerHTML = `<div class="chips">${chips}</div>${homeCard(dateOfDow(dow))}`; return; }
   if (isRestDay(dow)) {
     const options = [1, 2, 3, 4, 5].map((d) => `<button class="btn" data-action="pick-day" data-dow="${d}">${DIAS_CURTOS[d]} · ${DAY_NAMES[d]}</button>`).join('');
     view.innerHTML = `<div class="chips">${chips}</div>
       <div class="card rest-box"><div class="big">🌸</div><h2>Dia de descanso</h2>
         <p class="muted">Os músculos crescem enquanto recuperam. Aproveita.</p>
         <p class="small muted">Queres treinar na mesma? Escolhe um treino:</p>
-        <div class="day-grid">${options}</div></div>`;
+        <div class="day-grid">${options}</div></div>
+      <button class="btn btn-block" data-tab="noite">🌙 Rotina da noite</button>`;
     return;
   }
 
@@ -2014,54 +2021,61 @@ function renderTreino() {
 }
 
 // =====================================================================
-// MOBILIDADE EM CASA (sábado e domingo): ~15 min, sem pesos.
-// A rotina muda de semana para semana (e sábado ≠ domingo), sem precisar de
-// ser guardada: é sorteada com uma "semente" que depende da semana.
+// ROTINA DA NOITE (todos os dias, em casa, antes de dormir): 10–15 min.
+// Torácica e anca fixas; flexores da anca, posteriores e peito/postura
+// mudam de noite para noite (sorteio com "semente" = data, sem guardar).
 // =====================================================================
 const dateOfDow = (dow) => addDays(isoDate(mondayOf(new Date())), (dow + 6) % 7); // dia desta semana (Seg–Dom)
-const absWeek = (iso) => Math.round(mondayOf(parseDate(iso)).getTime() / (7 * 864e5));
 function seeded(seed) { let x = (seed * 2654435761) >>> 0 || 1; return () => { x ^= x << 13; x >>>= 0; x ^= x >>> 17; x ^= x << 5; x >>>= 0; return x / 4294967296; }; }
-function pickHome(wk, dow, avoid = new Set()) {
-  const rnd = seeded(wk * 7 + dow + 101);
-  return HOME_PLAN.flatMap(([cat, n]) => HOME_MOBILITY.filter((x) => x.cat === cat)
-    .map((x) => [rnd(), x]).sort((a, b) => a[0] - b[0]).map((p) => p[1])
-    .sort((a, b) => avoid.has(a.name) - avoid.has(b.name)).slice(0, n));
+const dayNum = (iso) => Math.round(parseDate(iso).getTime() / 864e5);
+function pickNight(day, avoid = new Set()) {
+  const rnd = seeded(day + 7919);
+  return NIGHT_PLAN.flatMap((cat) => {
+    const list = NIGHT_ROUTINE.filter((x) => x.cat === cat);
+    if (list.every((x) => x.fixed)) return list;
+    return list.map((x) => [rnd(), x]).sort((a, b) => a[0] - b[0]).map((p) => p[1])
+      .sort((a, b) => avoid.has(a.name) - avoid.has(b.name)).slice(0, 1);
+  });
 }
-function homeRoutine(iso) {
-  const wk = absWeek(iso), dow = parseDate(iso).getDay();
-  const lastWeek = new Set([...pickHome(wk - 1, 6), ...pickHome(wk - 1, 0)].map((x) => x.name));
-  const sat = pickHome(wk, 6, lastWeek);
-  if (dow === 6) return sat;
-  return pickHome(wk, 0, new Set([...lastWeek, ...sat.map((x) => x.name)]));
+function nightRoutine(iso) {
+  const day = dayNum(iso);
+  const yesterday = new Set(pickNight(day - 1, new Set(pickNight(day - 2).map((x) => x.name))).map((x) => x.name));
+  return pickNight(day, yesterday); // nunca igual à noite anterior
 }
-const homeState = (iso) => (db.home[iso] ||= { done: [] });
-function homeCard(iso) {
-  const list = homeRoutine(iso), st = homeState(iso);
-  const mins = Math.round(list.reduce((t, x) => t + x.secs + 20, 0) / 60);
+const nightMins = (list) => Math.round(list.reduce((t, x) => t + x.secs + 15, 0) / 60);
+const nightState = (iso) => ((db.night ||= {})[iso] ||= { done: [] });
+function nightCard(iso) {
+  const list = nightRoutine(iso), st = nightState(iso);
   const done = list.filter((_, i) => st.done[i]).length;
-  const CAT = { postura: 'Postura', toracica: 'Torácica', anca: 'Anca', posteriores: 'Posteriores', ombros: 'Ombros' };
+  const CAT = { toracica: 'Torácica', anca: 'Anca', flexores: 'Flexores da anca', posteriores: 'Posteriores', postura: 'Postura', final: 'Relaxar' };
   const items = list.map((x, i) => {
-    const btn = `<button class="btn btn-sm play" data-action="home-timer" data-iso="${iso}" data-i="${i}" data-secs="${x.secs}" data-side="${x.side ? 1 : 0}">▶ ${fmtSec(x.secs)}</button>`;
+    const btn = `<button class="btn btn-sm play" data-action="night-timer" data-iso="${iso}" data-i="${i}" data-secs="${x.secs}" data-side="${x.side ? 1 : 0}">▶ ${fmtSec(x.secs)}</button>`;
     return `<div class="routine ${st.done[i] ? 'done' : ''}">
-      <button class="tick" data-action="home-tick" data-iso="${iso}" data-i="${i}" aria-label="Marcar como feito">✓</button>
+      <button class="tick" data-action="night-tick" data-iso="${iso}" data-i="${i}" aria-label="Marcar como feito">✓</button>
       <div class="routine-txt"><span class="tag">${CAT[x.cat]}</span> <b>${esc(x.name)}</b> <span class="dose">${esc(x.dose)}</span><p>${esc(x.desc)}</p></div>${btn}
     </div>`;
   }).join('');
   return `<div class="card routine-card">
-      <div class="row"><h2 style="margin:0">Mobilidade em casa</h2><span class="spacer"></span><span class="tag">~${mins} min · sem pesos</span></div>
-      <p class="small muted" style="margin:4px 0 6px">Postura, coluna torácica, anca, posteriores e ombros. Só precisas de um elástico e de um rolo de espuma. Muda todas as semanas.</p>
-      <p class="small"><b>${done}/${list.length}</b> feitos${done === list.length ? ' · 🌸 rotina completa!' : ''}</p>
+      <div class="row"><h2 style="margin:0">🌙 Rotina da noite</h2><span class="spacer"></span><span class="tag">~${nightMins(list)} min · em casa</span></div>
+      <p class="small muted" style="margin:4px 0 6px">Todos os dias, antes de dormir, separada do treino. Torácica e anca todas as noites; flexores da anca, posteriores e postura mudam de dia para dia. Movimentos lentos, sem forçar.</p>
+      <p class="small"><b>${done}/${list.length}</b> feitos${done === list.length ? ' · 🌸 rotina completa, bom descanso!' : ''}</p>
       ${items}
-    </div>
-    ${flexDue() ? flexCard() : ''}`;
+    </div>`;
+}
+function renderNoite() {
+  const iso = todayIso();
+  setHeader('Rotina da noite', `${DIAS[new Date().getDay()]}, ${fmtDate(iso)}`);
+  $('#view-noite').innerHTML = `${nightCard(iso)}${mobilityCard()}${flexDue() ? flexCard() : ''}`;
 }
 
-// Dias com mobilidade: aquecimento/alongamentos nos treinos ou rotina de casa
+// Dias com mobilidade: aquecimento/alongamentos nos treinos, rotina da noite
+// (ou a antiga rotina de casa do fim de semana)
 function mobilityDates() {
   const set = new Set();
   for (const s of db.sessions) if ((s.warmup || 0) + (s.stretch || 0) > 0) set.add(s.date);
   for (const d of Object.values(db.drafts)) if ([...(d.warmup || []), ...(d.stretch || [])].some(Boolean)) set.add(d.date);
   for (const [iso, h] of Object.entries(db.home || {})) if ((h.done || []).some(Boolean)) set.add(iso);
+  for (const [iso, h] of Object.entries(db.night || {})) if ((h.done || []).some(Boolean)) set.add(iso);
   return set;
 }
 function mobilityCard() {
@@ -2076,7 +2090,7 @@ function mobilityCard() {
   }).join('');
   return `<div class="card" id="mobilidade">
     <div class="row"><h2 style="margin:0">Mobilidade</h2><span class="spacer"></span><b>${n}/7</b><span class="small muted">&nbsp;esta semana</span></div>
-    <p class="small muted" style="margin:4px 0 8px">Objetivo: 7 dias. Conta um dia quando fazes aquecimento ou alongamentos no treino, ou a rotina de casa ao fim de semana.</p>
+    <p class="small muted" style="margin:4px 0 8px">Objetivo: 7 dias. Conta um dia quando fazes a rotina da noite, ou o aquecimento ou os alongamentos no treino.</p>
     <div class="mob-dots">${dots}</div>
     ${past}
   </div>`;
@@ -2112,11 +2126,11 @@ function routineItem(kind, i, done, title, dose, desc, extra = '') {
 function warmupCard(names, draft) {
   if (!names.length) return '';
   const items = names.map((n, i) => {
-    const m = MOBILITY.find((x) => x.name === n) || { name: n, dose: '', desc: '' };
+    const m = Object.values(WARMUP).flat().find((x) => x.name === n) || { name: n, dose: '', desc: '' };
     return routineItem('warmup', i, draft.warmup[i], m.name, m.dose, m.desc);
   }).join('');
-  return `<div class="card routine-card"><div class="row"><h2 style="margin:0">Aquecimento</h2><span class="spacer"></span><span class="tag">~7 min · sem pesos</span></div>
-    <p class="small muted" style="margin:4px 0 6px">Coluna torácica, costas de cima, anca e os músculos de hoje.</p>${items}</div>`;
+  return `<div class="card routine-card"><div class="row"><h2 style="margin:0">Aquecimento</h2><span class="spacer"></span><span class="tag">${WARMUP_MIN} · de pé</span></div>
+    <p class="small muted" style="margin:4px 0 6px">3 exercícios rápidos para os músculos de hoje, sem deitar no chão. Depois, as séries de aproximação no 1.º exercício de força.</p>${items}</div>`;
 }
 
 function stretchCard(names, draft) {
@@ -2834,6 +2848,8 @@ document.querySelector('.tabbar').addEventListener('click', (ev) => {
 
 const main = document.querySelector('main');
 main.addEventListener('click', (ev) => {
+  const tabBtn = ev.target.closest('button[data-tab]');
+  if (tabBtn) { ui.tab = tabBtn.dataset.tab; render(); window.scrollTo(0, 0); return; }
   const el = ev.target.closest('[data-action]'); if (!el) return;
   const a = el.dataset.action, iso = todayIso();
 
@@ -2937,16 +2953,16 @@ main.addEventListener('click', (ev) => {
     row.querySelectorAll('.rir-b').forEach((b) => b.classList.toggle('on', Number(b.dataset.v) === s.rir));
     save();
   }
-  if (a === 'home-tick') {
-    const st = homeState(el.dataset.iso), i = Number(el.dataset.i);
+  if (a === 'night-tick') {
+    const st = nightState(el.dataset.iso), i = Number(el.dataset.i);
     st.done[i] = !st.done[i]; save(); render();
     return;
   }
-  if (a === 'home-timer') {
+  if (a === 'night-timer') {
     unlockAudio();
     const iso2 = el.dataset.iso, i = Number(el.dataset.i), side = el.dataset.side === '1';
-    startTimer(Number(el.dataset.secs), side ? 'Mobilidade · lado 1' : 'Mobilidade', {
-      mid: side, onDone: () => { homeState(iso2).done[i] = true; save(); if (ui.tab === 'treino') render(); },
+    startTimer(Number(el.dataset.secs), side ? 'Noite · lado 1' : 'Rotina da noite', {
+      mid: side, onDone: () => { nightState(iso2).done[i] = true; save(); if (ui.tab === 'noite') render(); },
     });
     return;
   }

@@ -1,4 +1,4 @@
-// Teste da mobilidade: aquecimento, alongamentos, rotina de casa e Progresso.
+// Teste da mobilidade: aquecimento de pé, alongamentos, rotina da noite e Progresso.
 // Corre com:  node tests/mobilidade.test.js
 const path = require('path');
 const { chromium } = require('playwright');
@@ -10,50 +10,82 @@ const APP = 'file://' + path.resolve(__dirname, '..', 'index.html');
   const check = (c, m) => { console.log(`${c ? '✓' : '✗'} ${m}`); if (!c) ok = false; };
   const errors = [];
   try {
-    const page = await browser.newPage();
+    const page = await browser.newPage({ viewport: { width: 390, height: 844 } });
     page.on('pageerror', (e) => errors.push(e.message));
     await page.goto(APP);
     const r = await page.evaluate(() => {
-      const out = { warm: true, stretch: true, home: true, weeks: 0, sameSatSun: 0 };
-      for (let k = 0; k < 50; k++) {
+      const out = { warm: true, stretch: true, night: true, fixed: true, changes: 0, sameAsYesterday: 0 };
+      const want = {
+        1: ['Deslocamentos de ombro com elástico', 'Rotação externa com elástico', 'Flexões escapulares na parede ou no banco'],
+        4: ['Retrações escapulares na barra', 'Band pull-aparts', 'Rotações torácicas de pé'],
+        5: ['Balanços de perna (frente e lado)', 'Agachamento com peso do corpo', 'Mobilidade de tornozelo de pé'],
+      };
+      want[3] = want[1]; want[2] = want[5];
+      for (let k = 0; k < 20; k++) {
         const plan = generatePlan(1);
         for (const d of [1, 2, 3, 4, 5]) {
-          const cats = plan.warmup[d].map((n) => MOBILITY.find((m) => m.name === n).cat).join();
-          if (cats !== 'toracica,costas,anca,dia') out.warm = false;
+          if (plan.warmup[d].join() !== want[d].join()) out.warm = false;
           const keys = plan.stretch[d].map((n) => STRETCHES.find((x) => x.name === n).key || '-');
           const need = [1, 3, 4].includes(d) ? ['ham', 'hipflex', 'chest'] : ['ham', 'hipflex'];
           if (!need.every((x) => keys.includes(x)) || plan.stretch[d].length < 4) out.stretch = false;
         }
       }
-      const base = isoDate(mondayOf(new Date()));
-      for (let w = 0; w < 10; w++) {
-        const sat = homeRoutine(addDays(base, 7 * w + 5)), sun = homeRoutine(addDays(base, 7 * w + 6));
-        const next = homeRoutine(addDays(base, 7 * (w + 1) + 5));
-        if (sat.length !== 8 || sun.length !== 8) out.home = false;
-        const mins = sat.reduce((t, x) => t + x.secs + 20, 0) / 60;
-        if (mins < 12 || mins > 18) out.home = false;
-        if (sat.map((x) => x.name).join() !== next.map((x) => x.name).join()) out.weeks++;
-        if (sat.map((x) => x.name).join() === sun.map((x) => x.name).join()) out.sameSatSun++;
+      const base = todayIso();
+      out.mins = [];
+      for (let d = 0; d < 30; d++) {
+        const iso = addDays(base, d), list = nightRoutine(iso), prev = nightRoutine(addDays(iso, -1));
+        const m = nightMins(list); out.mins.push(m);
+        if (list.length !== 8 || m < 10 || m > 15) out.night = false;
+        const names = list.map((x) => x.name);
+        if (!['Open books', 'Cat-cow', '90/90 de anca', 'Círculos de anca em quatro apoios'].every((n) => names.includes(n))) out.fixed = false;
+        if (names.join() === prev.map((x) => x.name).join()) out.sameAsYesterday++;
+        if (d && names.join() !== nightRoutine(addDays(iso, -1)).map((x) => x.name).join()) out.changes++;
       }
-      // Progresso: dias de mobilidade e teste mensal
-      db.home[addDays(base, 5)] = { done: [true] };
-      db.sessions.push({ id: 't', date: base, dow: 1, entries: [], warmup: 2, stretch: 0 });
+      // Plano antigo (aquecimento v2) passa para o novo sem mexer nos alongamentos
+      const p = getPlan(planIndex());
+      const st = JSON.stringify(p.stretch);
+      p.routinesV = 2; p.warmup[1] = ['Open books', 'Wall slides', '90/90 de anca', 'Círculos de braços'];
+      getPlan(planIndex());
+      out.migrated = p.warmup[1].join() === want[1].join() && JSON.stringify(p.stretch) === st;
+      // Progresso: dias de mobilidade contam a rotina da noite
+      const mon = isoDate(mondayOf(new Date()));
+      db.night[mon] = { done: [true] };
+      db.sessions.push({ id: 't', date: addDays(mon, 1), dow: 2, entries: [], warmup: 2, stretch: 0 });
       out.days = mobilityCard().match(/<b>(\d)\/7<\/b>/)[1];
-      out.dueBefore = flexDue();
-      db.flex = [{ date: todayIso(), cm: -10 }];
-      out.dueAfter = flexDue();
-      db.flex = [{ date: addDays(todayIso(), -30), cm: -10 }];
-      out.dueMonth = flexDue();
       out.rir = /O que é o RIR/.test(document.body.innerHTML);
       return out;
     });
-    check(r.warm, 'Aquecimento: 1 torácica + 1 costas de cima + 1 anca + 1 do dia (50 planos)');
+    check(r.warm, 'Aquecimento: os 3 exercícios de pé de cada tipo de dia (Upper/Push, Pull, Lower/Legs)');
     check(r.stretch, 'Alongamentos: sempre posteriores e flexores da anca; peito/ombros nos dias de tronco');
-    check(r.home, 'Mobilidade em casa: 8 exercícios, ~12–18 min');
-    check(r.weeks === 10 && r.sameSatSun === 0, `Rotina muda de semana para semana (${r.weeks}/10) e sábado ≠ domingo`);
-    check(r.days === '2', `Progresso conta os dias de mobilidade da semana (${r.days}/7)`);
-    check(r.dueBefore && !r.dueAfter && r.dueMonth, 'Teste de flexibilidade sugerido 1 vez por mês');
+    check(r.night, `Rotina da noite: 8 exercícios, 10–15 min (${Math.min(...r.mins)}–${Math.max(...r.mins)} min)`);
+    check(r.fixed, 'Rotina da noite: open books, cat-cow, 90/90 e círculos de anca todas as noites');
+    check(r.sameAsYesterday === 0 && r.changes === 29, 'Rotina da noite muda de dia para dia');
+    check(r.migrated, 'Plano em curso troca só o aquecimento (alongamentos iguais)');
+    check(r.days === '2', `Progresso conta a rotina da noite nos dias de mobilidade (${r.days}/7)`);
     check(!r.rir, 'Sem a explicação do RIR');
+
+    // Separador Noite: marcar um exercício e ver o contador
+    await page.click('.tabbar button[data-tab="noite"]');
+    await page.waitForSelector('#view-noite .routine');
+    const before = await page.textContent('#view-noite .routine-card .small b');
+    await page.click('#view-noite .routine .tick');
+    const after = await page.textContent('#view-noite .routine-card .small b');
+    check(before === '0/8' && after === '1/8', `Separador Noite: marcar feito (${before} → ${after})`);
+    await page.screenshot({ path: path.resolve(__dirname, 'noite.png'), fullPage: false });
+    // Fim de semana: descanso com botão para a rotina da noite
+    await page.click('.tabbar button[data-tab="treino"]');
+    await page.click('[data-action="pick-day"][data-dow="6"]');
+    const rest = await page.$('#view-treino button[data-tab="noite"]');
+    check(!!rest, 'Sábado/domingo: descanso com botão para a rotina da noite');
+    await rest.click();
+    check(!(await page.isHidden('#view-noite')), 'O botão abre o separador Noite');
+    // Dia de treino: aquecimento com 3 exercícios
+    await page.click('.tabbar button[data-tab="treino"]');
+    await page.click('[data-action="pick-day"][data-dow="1"]');
+    const n = await page.$$eval('#view-treino .routine-card', (cs) => cs.find((c) => /Aquecimento/.test(c.textContent)).querySelectorAll('.routine').length);
+    check(n === 3, `Treino de segunda: aquecimento com ${n} exercícios`);
+    const card = await page.$$('#view-treino .routine-card');
+    await card[0].screenshot({ path: path.resolve(__dirname, 'aquecimento.png') });
   } finally { await browser.close(); }
   if (errors.length) { console.log('Erros:', errors); ok = false; }
   console.log(ok ? '\n✅ PASSOU' : '\n❌ FALHOU');
