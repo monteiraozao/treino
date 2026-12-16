@@ -763,26 +763,39 @@ const DAY_TYPE = { 1: 'upper', 2: 'lower', 3: 'upper', 4: 'pull', 5: 'lower' };
 const shuffle = (arr) => arr.map((v) => [Math.random(), v]).sort((a, b) => a[0] - b[0]).map((x) => x[1]);
 const freshFirst = (arr, prev) => shuffle(arr).sort((a, b) => prev.has(a.name) - prev.has(b.name));
 // Aquecimento (3–4 min, de pé): os 3 exercícios do tipo do dia (WARMUP).
-// Alongamentos (~7 min): sempre posteriores e flexores da anca; nos dias de
-// tronco também peito/ombros; o resto (até 5) segue os músculos do dia.
-const ROUTINES_VERSION = 3; // sobe quando as regras do aquecimento/alongamentos mudam
-const TRUNK_DAYS = [1, 3, 4];
+// Alongamentos (3–4 min): só os músculos trabalhados (pickStretches).
+const ROUTINES_VERSION = 4; // sobe quando as regras do aquecimento/alongamentos mudam
+// Alongamentos do fim do treino (3–4 min): só os músculos trabalhados. Primeiro
+// os que cobrem mais séries dos músculos principais do dia ainda por alongar.
+const stretchSecs = (x) => (x.side ? 2 : 1) * STRETCH_SECS;
+function pickStretches(slots, prevS = new Set()) {
+  const sets = {};
+  for (const sl of slots || []) for (const m of (LIB[sl.name] || { muscles: [] }).muscles) sets[m] = (sets[m] || 0) + (sl.sets || 3);
+  const pool = freshFirst(STRETCHES.filter((x) => x.muscles.some((m) => sets[m])), prevS);
+  const chosen = [], covered = new Set();
+  let secs = 0;
+  for (;;) {
+    const gain = (x) => x.muscles.filter((m) => sets[m] && !covered.has(m)).reduce((t, m) => t + sets[m], 0);
+    const best = pool.filter((x) => !chosen.includes(x) && gain(x) > 0 && secs + stretchSecs(x) <= STRETCH_MAX_SECS)
+      .sort((a, b) => gain(b) - gain(a))[0];
+    if (!best) break;
+    chosen.push(best); secs += stretchSecs(best); best.muscles.forEach((m) => covered.add(m));
+  }
+  // Se ainda não chega a 3 min, mais um alongamento para os músculos mais trabalhados
+  const load = (x) => x.muscles.reduce((t, m) => t + (sets[m] || 0), 0);
+  while (secs < 180) {
+    const more = pool.filter((x) => !chosen.includes(x) && secs + stretchSecs(x) <= STRETCH_MAX_SECS).sort((a, b) => load(b) - load(a))[0];
+    if (!more) break;
+    chosen.push(more); secs += stretchSecs(more);
+  }
+  return chosen.map((x) => x.name);
+}
 function addRoutines(plan, prev, dows = [1, 2, 3, 4, 5]) {
   plan.warmup ||= {}; plan.stretch ||= {};
   for (const dow of dows) {
     plan.warmup[dow] = WARMUP[DAY_TYPE[dow]].map((m) => m.name);
 
-    const { prim } = dayMuscles(plan.days[dow]);
-    const prevS = new Set((prev && prev.stretch && prev.stretch[dow]) || []);
-    const keys = TRUNK_DAYS.includes(dow) ? ['ham', 'hipflex', 'chest'] : ['ham', 'hipflex'];
-    const chosen = keys.map((k) => freshFirst(STRETCHES.filter((x) => x.key === k), prevS)[0]);
-    const covered = new Set(chosen.flatMap((x) => x.muscles));
-    const rest = freshFirst(STRETCHES.filter((x) => !x.key && x.muscles.some((m) => prim.has(m))), prevS);
-    for (const x of rest) { // um alongamento por músculo do dia ainda não coberto
-      if (chosen.length < 5 && x.muscles.some((m) => prim.has(m) && !covered.has(m))) { chosen.push(x); x.muscles.forEach((m) => covered.add(m)); }
-    }
-    for (const x of rest) if (chosen.length < 5 && !chosen.includes(x)) chosen.push(x);
-    plan.stretch[dow] = chosen.map((x) => x.name);
+    plan.stretch[dow] = pickStretches(plan.days[dow], new Set((prev && prev.stretch && prev.stretch[dow]) || []));
   }
   plan.routinesV = ROUTINES_VERSION;
 }
@@ -1096,13 +1109,6 @@ function getPlan(idx) {
   if (idx >= planIndex() && fixChestShoulder(idx)) save(); // troca só o necessário (peito/ombros), sem refazer o plano
   if (idx >= planIndex() && (db.plans[idx].rules !== RULES_VERSION || !planIsValid(db.plans[idx]))) refreshPlanRules(idx);
   if (idx >= planIndex() && planNames(db.plans[idx]).some((n) => !usableName(n))) { swapUnavailable(idx); save(); }
-  const pl = db.plans[idx];
-  if (pl.warmup && pl.routinesV === 2 && idx >= planIndex()) { // v3: só muda o aquecimento; os alongamentos ficam
-    for (const dow of [1, 2, 3, 4, 5]) pl.warmup[dow] = WARMUP[DAY_TYPE[dow]].map((m) => m.name);
-    pl.routinesV = ROUTINES_VERSION;
-    for (const d of Object.values(db.drafts)) d.warmup = [];
-    save();
-  }
   if (!db.plans[idx].warmup || (idx >= planIndex() && db.plans[idx].routinesV !== ROUTINES_VERSION)) { // planos antigos
     addRoutines(db.plans[idx], db.plans[idx - 1]);
     for (const d of Object.values(db.drafts)) { d.warmup = []; d.stretch = []; } // os vistos eram de outra lista
@@ -1881,7 +1887,7 @@ function dayMuscles(slots) {
 function estimateMinutes(slots) {
   const r = db.settings.rest;
   const secs = slots.reduce((t, s) => t + s.sets * (40 + (r[s.role] || 90)) + (s.drop ? 60 : 0), 0) + slots.length * 45;
-  return Math.round(secs / 60) + 10; // + ~5 min de aquecimento + ~5 min de alongamentos (cardio não conta)
+  return Math.round(secs / 60) + 7; // + ~3–4 min de aquecimento + ~3–4 min de alongamentos (cardio não conta)
 }
 
 // =====================================================================
@@ -2047,7 +2053,7 @@ const nightState = (iso) => ((db.night ||= {})[iso] ||= { done: [] });
 function nightCard(iso) {
   const list = nightRoutine(iso), st = nightState(iso);
   const done = list.filter((_, i) => st.done[i]).length;
-  const CAT = { toracica: 'Torácica', anca: 'Anca', flexores: 'Flexores da anca', posteriores: 'Posteriores', postura: 'Postura', final: 'Relaxar' };
+  const CAT = { toracica: 'Torácica', anca: 'Anca', flexores: 'Flexores da anca', posteriores: 'Posteriores', peito: 'Peito e ombros', core: 'Core' };
   const items = list.map((x, i) => {
     const btn = `<button class="btn btn-sm play" data-action="night-timer" data-iso="${iso}" data-i="${i}" data-secs="${x.secs}" data-side="${x.side ? 1 : 0}">▶ ${fmtSec(x.secs)}</button>`;
     return `<div class="routine ${st.done[i] ? 'done' : ''}">
@@ -2057,7 +2063,7 @@ function nightCard(iso) {
   }).join('');
   return `<div class="card routine-card">
       <div class="row"><h2 style="margin:0">🌙 Rotina da noite</h2><span class="spacer"></span><span class="tag">~${nightMins(list)} min · em casa</span></div>
-      <p class="small muted" style="margin:4px 0 6px">Todos os dias, antes de dormir, separada do treino. Torácica e anca todas as noites; flexores da anca, posteriores e postura mudam de dia para dia. Movimentos lentos, sem forçar.</p>
+      <p class="small muted" style="margin:4px 0 6px">Todos os dias, antes de dormir, separada do treino. Torácica e anca todas as noites; posteriores, flexores da anca, peito/ombros e core variam de dia para dia. Movimentos calmos, alongamentos de 30–45 s, nada intenso.</p>
       <p class="small"><b>${done}/${list.length}</b> feitos${done === list.length ? ' · 🌸 rotina completa, bom descanso!' : ''}</p>
       ${items}
     </div>`;
@@ -2138,10 +2144,10 @@ function stretchCard(names, draft) {
   const items = names.map((n, i) => {
     const x = STRETCHES.find((y) => y.name === n) || { name: n, side: false, desc: '' };
     const btn = `<button class="btn btn-sm play" data-action="stretch-timer" data-i="${i}" data-side="${x.side ? 1 : 0}">▶ ${x.side ? `2×${STRETCH_SECS} s` : `${STRETCH_SECS} s`}</button>`;
-    return routineItem('stretch', i, draft.stretch[i], x.name, x.side ? '30–45 s por lado' : '30–45 s', x.desc, btn);
+    return routineItem('stretch', i, draft.stretch[i], x.name, x.side ? `${STRETCH_SECS} s por lado` : `${STRETCH_SECS} s`, x.desc, btn);
   }).join('');
-  return `<div class="card routine-card"><div class="row"><h2 style="margin:0">Alongamentos</h2><span class="spacer"></span><span class="tag">~7 min · estáticos</span></div>
-    <p class="small muted" style="margin:4px 0 6px">Sempre posteriores e flexores da anca${TRUNK_DAYS.includes(ui.dow) ? ', peito e ombros' : ''}. Respira fundo e não forces até doer.</p>${items}</div>`;
+  return `<div class="card routine-card"><div class="row"><h2 style="margin:0">Alongamentos</h2><span class="spacer"></span><span class="tag">3–4 min · estáticos</span></div>
+    <p class="small muted" style="margin:4px 0 6px">Só os músculos que treinaste hoje; o resto fica para a rotina da noite. Respira fundo e não forces até doer.</p>${items}</div>`;
 }
 
 function cardioCard(draft) {
@@ -2164,7 +2170,7 @@ function summaryCard(s) {
       <p style="margin:0">${n} ${n === 1 ? 'exercício' : 'exercícios'} · ${s.entries.reduce((t, e) => t + e.sets.length, 0)} séries</p>
       ${s.prs && s.prs.length ? `<ul class="pr-list">${s.prs.map((p) => `<li>🏆 <b>Recorde!</b> ${esc(p)}</li>`).join('')}</ul>` : ''}
       ${s.changes && s.changes.length ? `<ul class="pr-list">${s.changes.map((c) => `<li>${esc(c)}</li>`).join('')}</ul>` : '<p class="small muted">Sem alterações de peso para a próxima vez.</p>'}
-      <p class="small muted" style="margin:8px 0 0">Aquecimento ${s.warmup || 0}/4 · Alongamentos ${s.stretch || 0}/4${s.cardio ? ` · Cardio: ${esc(s.cardio.machine)}, ${s.cardio.min} min` : ''}</p>
+      <p class="small muted" style="margin:8px 0 0">Aquecimento ${s.warmup || 0} feitos · Alongamentos ${s.stretch || 0} feitos${s.cardio ? ` · Cardio: ${esc(s.cardio.machine)}, ${s.cardio.min} min` : ''}</p>
     </div>
     <div class="card">${sessionDetails(s, true)}</div>`;
 }

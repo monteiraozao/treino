@@ -25,9 +25,10 @@ const APP = 'file://' + path.resolve(__dirname, '..', 'index.html');
         const plan = generatePlan(1);
         for (const d of [1, 2, 3, 4, 5]) {
           if (plan.warmup[d].join() !== want[d].join()) out.warm = false;
-          const keys = plan.stretch[d].map((n) => STRETCHES.find((x) => x.name === n).key || '-');
-          const need = [1, 3, 4].includes(d) ? ['ham', 'hipflex', 'chest'] : ['ham', 'hipflex'];
-          if (!need.every((x) => keys.includes(x)) || plan.stretch[d].length < 4) out.stretch = false;
+          const { prim } = dayMuscles(plan.days[d]);
+          const xs = plan.stretch[d].map((n) => STRETCHES.find((x) => x.name === n));
+          const secs = xs.reduce((t, x) => t + stretchSecs(x), 0);
+          if (!xs.length || secs > 240 || secs < 150 || !xs.every((x) => x.muscles.some((m) => prim.has(m)))) { out.stretch = false; out.bad = [d, plan.stretch[d], secs]; }
         }
       }
       const base = todayIso();
@@ -38,15 +39,16 @@ const APP = 'file://' + path.resolve(__dirname, '..', 'index.html');
         if (list.length !== 8 || m < 10 || m > 15) out.night = false;
         const names = list.map((x) => x.name);
         if (!['Open books', 'Cat-cow', '90/90 de anca', 'Círculos de anca em quatro apoios'].every((n) => names.includes(n))) out.fixed = false;
+        if (list.map((x) => x.cat).join() !== 'toracica,toracica,anca,anca,posteriores,flexores,peito,core') out.fixed = false;
         if (names.join() === prev.map((x) => x.name).join()) out.sameAsYesterday++;
         if (d && names.join() !== nightRoutine(addDays(iso, -1)).map((x) => x.name).join()) out.changes++;
       }
-      // Plano antigo (aquecimento v2) passa para o novo sem mexer nos alongamentos
+      // Plano em curso com as rotinas antigas passa para as novas
       const p = getPlan(planIndex());
-      const st = JSON.stringify(p.stretch);
       p.routinesV = 2; p.warmup[1] = ['Open books', 'Wall slides', '90/90 de anca', 'Círculos de braços'];
+      p.stretch[1] = ['Isquiotibiais sentado', 'Flexor da anca ajoelhado', 'Alongamento de peito na porta', 'Bíceps na parede', 'Cobra'];
       getPlan(planIndex());
-      out.migrated = p.warmup[1].join() === want[1].join() && JSON.stringify(p.stretch) === st;
+      out.migrated = p.warmup[1].join() === want[1].join() && p.stretch[1].length <= 4 && p.routinesV === ROUTINES_VERSION;
       // Progresso: dias de mobilidade contam a rotina da noite
       const mon = isoDate(mondayOf(new Date()));
       db.night[mon] = { done: [true] };
@@ -56,11 +58,11 @@ const APP = 'file://' + path.resolve(__dirname, '..', 'index.html');
       return out;
     });
     check(r.warm, 'Aquecimento: os 3 exercícios de pé de cada tipo de dia (Upper/Push, Pull, Lower/Legs)');
-    check(r.stretch, 'Alongamentos: sempre posteriores e flexores da anca; peito/ombros nos dias de tronco');
+    check(r.stretch, `Alongamentos do fim: 2–4 min, só músculos trabalhados ${r.bad ? JSON.stringify(r.bad) : ''}`);
     check(r.night, `Rotina da noite: 8 exercícios, 10–15 min (${Math.min(...r.mins)}–${Math.max(...r.mins)} min)`);
-    check(r.fixed, 'Rotina da noite: open books, cat-cow, 90/90 e círculos de anca todas as noites');
+    check(r.fixed, 'Rotina da noite: torácica e anca fixas + posteriores, flexores, peito/ombros e core');
     check(r.sameAsYesterday === 0 && r.changes === 29, 'Rotina da noite muda de dia para dia');
-    check(r.migrated, 'Plano em curso troca só o aquecimento (alongamentos iguais)');
+    check(r.migrated, 'Plano em curso passa para o aquecimento e alongamentos novos');
     check(r.days === '2', `Progresso conta a rotina da noite nos dias de mobilidade (${r.days}/7)`);
     check(!r.rir, 'Sem a explicação do RIR');
 

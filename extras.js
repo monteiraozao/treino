@@ -29,11 +29,11 @@ const WARMUP = {
 };
 const WARMUP_MIN = '3–4 min';
 
-// ALONGAMENTOS FINAIS (~7 min, 30–45 s cada; side = por lado).
-// key: ham = posteriores, hipflex = flexores da anca, chest = peito/ombros.
-// Em todos os treinos: 1 de posteriores + 1 de flexores da anca;
-// nos dias de tronco também 1 de peito/ombros; o resto segue os músculos do dia.
-const STRETCH_SECS = 40;
+// ALONGAMENTOS FINAIS (3–4 min, 30 s cada; side = por lado).
+// Só os músculos trabalhados no dia (o resto faz-se na rotina da noite).
+// key: ham = posteriores, hipflex = flexores da anca, chest = peito/ombros (já não obrigatórios).
+const STRETCH_SECS = 30;
+const STRETCH_MAX_SECS = 240; // 4 min no máximo
 const STRETCHES = [
   // Posteriores
   { name: 'Isquiotibiais sentado', key: 'ham', muscles: ['hamstrings', 'lowerback', 'calves'], side: true, desc: 'Perna esticada à frente, a outra dobrada. Inclina o tronco a partir da anca, costas direitas.' },
@@ -64,35 +64,36 @@ const STRETCHES = [
 ];
 
 // ROTINA DA NOITE (10–15 min, todos os dias, em casa, antes de dormir).
+// Movimentos calmos e alongamentos estáticos de 30–45 s, nada intenso.
 // Fixos todas as noites: torácica (open books, cat-cow) e anca (90/90,
-// círculos de anca). Mais 1 de flexores da anca, 1 de posteriores e 1 de
-// peito/postura, que mudam de dia para dia. Acaba sempre a respirar com as
-// pernas na parede, para acalmar antes de dormir.
+// círculos de anca). Mais 1 de posteriores, 1 de flexores da anca, 1 de
+// peito/ombros e 1 de core para a postura, que variam de dia para dia.
 // secs = tempo do temporizador (side = por lado, com aviso a meio).
 const NIGHT_ROUTINE = [
   // Torácica (fixos)
-  { name: 'Open books', cat: 'toracica', fixed: true, secs: 105, side: true, dose: '10 por lado', desc: 'Deitado de lado, joelhos dobrados, braços juntos à frente. Abre o braço de cima até ao outro lado, seguindo a mão com os olhos; expira ao abrir.' },
+  { name: 'Open books', cat: 'toracica', fixed: true, secs: 105, side: true, dose: '8 por lado', desc: 'Deitado de lado, joelhos dobrados, braços juntos à frente. Abre o braço de cima até ao outro lado, seguindo a mão com os olhos; expira ao abrir.' },
   { name: 'Cat-cow', cat: 'toracica', fixed: true, secs: 75, dose: '10 lentos', desc: 'De quatro apoios, arredonda as costas a expirar e arqueia a inspirar, devagar, vértebra a vértebra.' },
   // Anca (fixos)
   { name: '90/90 de anca', cat: 'anca', fixed: true, secs: 90, dose: '10 transições', desc: 'Sentado com as duas pernas dobradas a 90°. Roda os joelhos de um lado para o outro, peito alto; apoia as mãos atrás se precisares.' },
-  { name: 'Círculos de anca em quatro apoios', cat: 'anca', fixed: true, secs: 90, side: true, dose: '6 + 6 por lado', desc: 'De quatro apoios, faz círculos grandes com o joelho (frente, lado, trás), 6 num sentido e 6 no outro, sem rodar o tronco.' },
-  // Flexores da anca (1 por noite)
-  { name: 'Couch stretch', cat: 'flexores', secs: 90, side: true, dose: '45 s por lado', desc: 'Joelho de trás junto à parede ou sofá, pé apoiado atrás. Tronco direito e aperta o glúteo.' },
-  { name: 'Flexor da anca ajoelhado', cat: 'flexores', secs: 90, side: true, dose: '45 s por lado', desc: 'Um joelho no chão (com uma almofada), aperta o glúteo desse lado e empurra a anca para a frente.' },
-  { name: 'Afundo baixo com braço acima', cat: 'flexores', secs: 90, side: true, dose: '45 s por lado', desc: 'Afundo baixo, braço do lado do joelho de trás esticado por cima da cabeça, inclina ligeiramente para o outro lado.' },
+  { name: 'Círculos de anca em quatro apoios', cat: 'anca', fixed: true, secs: 75, side: true, dose: '5 + 5 por lado', desc: 'De quatro apoios, faz círculos grandes e lentos com o joelho (frente, lado, trás), 5 num sentido e 5 no outro, sem rodar o tronco.' },
   // Posteriores (1 por noite)
-  { name: 'Isquiotibiais deitado com elástico', cat: 'posteriores', secs: 90, side: true, dose: '45 s por lado', desc: 'Deitado de costas, elástico (ou toalha) no pé, sobe a perna esticada até sentir alongar. Costas no chão.' },
-  { name: 'Isquiotibiais sentado', cat: 'posteriores', secs: 90, side: true, dose: '45 s por lado', desc: 'Perna esticada à frente, a outra dobrada. Inclina o tronco a partir da anca, costas direitas.' },
-  { name: 'Figura 4 deitado', cat: 'posteriores', secs: 90, side: true, dose: '45 s por lado', desc: 'Deitado de costas, tornozelo sobre o joelho oposto, puxa a perna de baixo para ti.' },
-  // Peito / postura (1 por noite)
-  { name: 'Alongamento de peito na porta', cat: 'postura', secs: 90, side: true, dose: '45 s por lado', desc: 'Antebraço na ombreira, cotovelo à altura do ombro, roda o corpo para o lado oposto.' },
-  { name: 'Extensões torácicas no rolo', cat: 'postura', secs: 90, dose: '3 zonas × 8', desc: 'Rolo atravessado nas costas, mãos na nuca, inclina para trás sobre o rolo. Muda o rolo de sítio. Sem rolo: toalha enrolada.' },
-  { name: 'Chin tucks deitado', cat: 'postura', secs: 75, dose: '10 (pausa 3 s)', desc: 'Deitado de costas, sem almofada: puxa o queixo para trás contra o chão (dupla papada) e segura 3 s.' },
-  { name: 'Postura da criança com braços à frente', cat: 'postura', secs: 75, dose: '60 s', desc: 'Ajoelhado, senta nos calcanhares e estica os braços à frente; respira para as costas.' },
-  // Final (fixo)
-  { name: 'Respiração com pernas na parede', cat: 'final', fixed: true, secs: 90, dose: '90 s', desc: 'Deitado de costas com as pernas apoiadas na parede. Inspira pelo nariz 4 s, expira devagar 6 s. Prepara para dormir.' },
+  { name: 'Isquiotibiais deitado com elástico', cat: 'posteriores', secs: 80, side: true, dose: '40 s por lado', desc: 'Deitado de costas, elástico (ou toalha) no pé, sobe a perna esticada até sentir alongar. Costas no chão.' },
+  { name: 'Isquiotibiais sentado', cat: 'posteriores', secs: 80, side: true, dose: '40 s por lado', desc: 'Perna esticada à frente, a outra dobrada. Inclina o tronco a partir da anca, costas direitas.' },
+  { name: 'Isquiotibiais em pé com pé num degrau', cat: 'posteriores', secs: 80, side: true, dose: '40 s por lado', desc: 'Calcanhar num degrau ou cadeira baixa, perna esticada, inclina o tronco à frente com as costas direitas.' },
+  // Flexores da anca (1 por noite)
+  { name: 'Couch stretch', cat: 'flexores', secs: 80, side: true, dose: '40 s por lado', desc: 'Joelho de trás junto à parede ou sofá, pé apoiado atrás. Tronco direito e aperta o glúteo.' },
+  { name: 'Flexor da anca ajoelhado', cat: 'flexores', secs: 80, side: true, dose: '40 s por lado', desc: 'Um joelho no chão (com uma almofada), aperta o glúteo desse lado e empurra a anca para a frente.' },
+  { name: 'Afundo baixo com braço acima', cat: 'flexores', secs: 80, side: true, dose: '40 s por lado', desc: 'Afundo baixo, braço do lado do joelho de trás esticado por cima da cabeça, inclina ligeiramente para o outro lado.' },
+  // Peito e ombros (1 por noite)
+  { name: 'Alongamento de peito na porta', cat: 'peito', secs: 80, side: true, dose: '40 s por lado', desc: 'Antebraço na ombreira, cotovelo à altura do ombro, roda o corpo para o lado oposto.' },
+  { name: 'Peito deitado com braço em T', cat: 'peito', secs: 80, side: true, dose: '40 s por lado', desc: 'Deitado de barriga para baixo, um braço aberto em T; roda o corpo devagar para o outro lado.' },
+  { name: 'Ombros com mãos atrás das costas', cat: 'peito', secs: 45, dose: '45 s', desc: 'Entrelaça as mãos atrás das costas (ou segura um elástico) e afasta-as do corpo, peito aberto e ombros para baixo.' },
+  { name: 'Extensões torácicas no rolo', cat: 'peito', secs: 75, dose: '3 zonas × 6', desc: 'Rolo (ou toalha enrolada) atravessado nas costas, mãos na nuca, inclina para trás devagar. Abre o peito e endireita as costas.' },
+  // Core para a postura (1 por noite)
+  { name: 'Dead bug', cat: 'core', secs: 75, dose: '2 × 6 por lado, lento', desc: 'Deitado de costas, braços para o teto e joelhos a 90°. Estica o braço e a perna opostos devagar, com a lombar sempre colada ao chão.' },
+  { name: 'Bird dog', cat: 'core', secs: 75, dose: '6 por lado (pausa 2 s)', desc: 'De quatro apoios, estica o braço e a perna opostos até ficarem alinhados com as costas, sem rodar a anca; pausa 2 s e volta.' },
 ];
-const NIGHT_PLAN = ['toracica', 'anca', 'flexores', 'posteriores', 'postura', 'final'];
+const NIGHT_PLAN = ['toracica', 'anca', 'posteriores', 'flexores', 'peito', 'core'];
 
 // Teste de flexibilidade (1 vez por mês)
 const FLEX_TEST = {
