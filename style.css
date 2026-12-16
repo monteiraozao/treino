@@ -375,3 +375,11 @@ details.tempo[open] > summary::after { transform: none; content: "✕"; font-siz
 .skip-btn { background: transparent; border: 1px solid var(--line); color: var(--muted); font-weight: 500; }
 .routine.skipped { opacity: .55; }
 .routine.skipped .routine-txt b { text-decoration: line-through; text-decoration-color: var(--muted); }
+
+/* Calistenia */
+.cali-card .cali { padding-top: 4px; }
+.cali-head { gap: 6px; align-items: center; }
+.cali-head .btn { min-width: 36px; }
+.set.cali-set { grid-template-columns: 26px 1fr auto 50px; }
+.cali-hr { border: 0; border-top: 1px solid var(--line); margin: 12px 0 6px; }
+.cali-plan { margin: 4px 0 8px; padding: 8px 10px; border-radius: 10px; background: var(--card-2); }

@@ -36,8 +36,9 @@ async function open(browser, day, seed = null) {
     await page.evaluate(() => {
       const plan = getPlan(planIndex());
       // histórico: todos os exercícios do Push já feitos uma vez (pesos conhecidos)
-      db.sessions = [{ id: 'a', date: '2026-12-09', dow: 3, dayName: 'Push', plan: 1, entries: plan.days[3].map((s, i) => ({ exercise: s.name, role: s.role, sets: [{ w: 40, r: s.repMax, rir: 2 }], pos: i + 1, prior: 0, next: 40 })), changes: [], prs: [] }];
-      db.exercises = Object.fromEntries(plan.days[3].map((s) => [s.name, { next: 40, below: 0, ctx: { prior: 0, pos: 1 } }]));
+      // (contexto da última vez já com os dips da calistenia antes: o check-in não mexe no peso)
+      db.sessions = [{ id: 'a', date: '2026-12-09', dow: 3, dayName: 'Push', plan: 1, entries: plan.days[3].map((s, i) => ({ exercise: s.name, role: s.role, sets: [{ w: 40, r: s.repMax, rir: 2 }], pos: i + 1, prior: caliPrior(3, s.name), next: 40 })), changes: [], prs: [] }];
+      db.exercises = Object.fromEntries(plan.days[3].map((s) => [s.name, { next: 40, below: 0, ctx: { prior: caliPrior(3, s.name), pos: 1 } }]));
       db.drafts = {}; save(); ui.dow = 3; render();
     });
     check(await page.locator('.checkin .ck-row').count() === 3, 'check-in: 3 perguntas (sono, dores, energia)');

@@ -67,7 +67,8 @@ const STRETCHES = [
 // Movimentos calmos e alongamentos estáticos de 30–45 s, nada intenso.
 // Fixos todas as noites: torácica (open books, cat-cow) e anca (90/90,
 // círculos de anca). Mais 1 de posteriores, 1 de flexores da anca, 1 de
-// peito/ombros e 1 de core para a postura, que variam de dia para dia.
+// peito/ombros e 2–3 de postura (costas curvadas e ombros para a frente),
+// que variam de dia para dia.
 // Nos dias de treino não repete o que já está no aquecimento ou nos
 // alongamentos do ginásio: escolhe outro da mesma zona e, se a zona não
 // tiver alternativa, um da categoria 'outra' (zonas que costumam faltar).
@@ -94,17 +95,27 @@ const NIGHT_ROUTINE = [
   { name: 'Alongamento de peito na porta', cat: 'peito', secs: 80, side: true, dose: '40 s por lado', desc: 'Antebraço na ombreira, cotovelo à altura do ombro, roda o corpo para o lado oposto.' },
   { name: 'Peito deitado com braço em T', cat: 'peito', secs: 80, side: true, dose: '40 s por lado', desc: 'Deitado de barriga para baixo, um braço aberto em T; roda o corpo devagar para o outro lado.' },
   { name: 'Ombros com mãos atrás das costas', cat: 'peito', secs: 45, dose: '45 s', desc: 'Entrelaça as mãos atrás das costas (ou segura um elástico) e afasta-as do corpo, peito aberto e ombros para baixo.' },
-  { name: 'Extensões torácicas no rolo', cat: 'peito', secs: 75, dose: '3 zonas × 6', desc: 'Rolo (ou toalha enrolada) atravessado nas costas, mãos na nuca, inclina para trás devagar. Abre o peito e endireita as costas.' },
-  // Core para a postura (1 por noite)
-  { name: 'Dead bug', cat: 'core', secs: 75, dose: '2 × 6 por lado, lento', desc: 'Deitado de costas, braços para o teto e joelhos a 90°. Estica o braço e a perna opostos devagar, com a lombar sempre colada ao chão.' },
-  { name: 'Bird dog', cat: 'core', secs: 75, dose: '6 por lado (pausa 2 s)', desc: 'De quatro apoios, estica o braço e a perna opostos até ficarem alinhados com as costas, sem rodar a anca; pausa 2 s e volta.' },
+  // Postura (2–3 por noite, a rodar): costas curvadas e ombros para a frente.
+  // Sem pesos: no máximo elástico ou rolo de espuma.
+  { name: 'Chin tucks', cat: 'postura', secs: 60, dose: '10 × 3 s', desc: 'Deitado de costas (ou de pé encostado à parede), leva o queixo para trás como para fazer «papada», sem baixar a cabeça. Pausa 3 s e solta.' },
+  { name: 'Wall angels', cat: 'postura', same: ['Wall slides'], secs: 60, dose: '10', desc: 'Costas, cabeça e ancas encostadas à parede, braços em «W» com os cotovelos e as costas das mãos na parede. Sobe os braços em «Y» e volta, sem descolar a lombar.' },
+  { name: 'Y-T-W deitado', cat: 'postura', secs: 90, dose: '8 de cada', desc: 'Deitado de barriga para baixo, testa numa toalha, polegares para cima. Levanta os braços em Y, depois em T, depois em W (cotovelos dobrados), apertando as omoplatas; pausa 1 s em cima.' },
+  { name: 'Extensões torácicas no rolo', cat: 'postura', secs: 60, dose: '10', desc: 'Rolo de espuma (ou toalha enrolada) atravessado nas costas, abaixo das omoplatas, mãos na nuca. Inclina para trás devagar sobre o rolo e volta; sobe o rolo um pouco a meio.' },
+  { name: 'Thread the needle', cat: 'postura', secs: 80, side: true, dose: '8 por lado', desc: 'De quatro apoios, passa um braço por baixo do corpo até o ombro tocar no chão e depois abre-o para o teto, seguindo a mão com os olhos.' },
+  { name: 'Band pull-aparts', cat: 'postura', secs: 45, dose: '15', desc: 'De pé, elástico à frente do peito com os braços esticados. Afasta as mãos juntando as omoplatas, ombros para baixo; volta devagar.' },
+  { name: 'Prone cobra', cat: 'postura', secs: 90, dose: '3 × 20 s', desc: 'Deitado de barriga para baixo, braços ao lado do corpo, palmas para baixo. Levanta o peito e as mãos do chão, roda os polegares para fora e junta as omoplatas; olha para o chão. 20 s, descansa 10 s, 3 vezes.' },
+  { name: 'Bird dog', cat: 'postura', secs: 75, dose: '8 por lado', desc: 'De quatro apoios, estica o braço e a perna opostos até ficarem alinhados com as costas, sem rodar a anca; pausa 2 s e volta.' },
   // Outras zonas (só quando a zona do dia já foi feita no ginásio)
+  { name: 'Dead bug', cat: 'outra', secs: 75, dose: '2 × 6 por lado, lento', desc: 'Deitado de costas, braços para o teto e joelhos a 90°. Estica o braço e a perna opostos devagar, com a lombar sempre colada ao chão.' },
   { name: 'Rotação da coluna deitado', cat: 'outra', secs: 80, side: true, dose: '40 s por lado', desc: 'Deitado de costas, braços em T. Leva os joelhos dobrados para um lado com os ombros no chão; respira fundo.' },
   { name: 'Adutores em sapo', cat: 'outra', secs: 45, dose: '45 s', desc: 'De quatro apoios, afasta os joelhos devagar com os pés para fora e leva a anca para trás até sentir a parte de dentro das coxas.' },
   { name: 'Gémeos num degrau', cat: 'outra', secs: 80, side: true, dose: '40 s por lado', desc: 'Ponta do pé num degrau, deixa o calcanhar descer devagar com a perna esticada. Segura-te ao corrimão.' },
   { name: 'Dorsal ajoelhado na cama ou cadeira', cat: 'outra', secs: 45, dose: '45 s', desc: 'Ajoelhado, cotovelos apoiados na beira da cama ou numa cadeira, deixa o peito descer entre os braços com as costas direitas.' },
 ];
-const NIGHT_PLAN = ['toracica', 'anca', 'posteriores', 'flexores', 'peito', 'core'];
+// postura: 2 por noite, ou 3 quando o 3.º ainda cabe nos 15 min (NIGHT_POSTURE)
+const NIGHT_PLAN = ['toracica', 'anca', 'posteriores', 'flexores', 'peito', 'postura'];
+const NIGHT_POSTURE = [2, 3];
+const NIGHT_MAX_SECS = 15 * 60;
 
 // Teste de flexibilidade (1 vez por mês)
 const FLEX_TEST = {
@@ -116,3 +127,54 @@ const FLEX_TEST = {
 // Cardio leve (opcional) — nunca HIIT, nunca nos dias de pernas
 const CARDIO_DAYS = [1, 3, 4]; // Segunda, Quarta, Quinta
 const CARDIO_MACHINES = ['Passadeira inclinada', 'Bicicleta', 'Elíptica'];
+
+// =====================================================================
+// CALISTENIA: progressões por níveis. Cada nível tem séries × meta
+// (reps ou segundos). Cumprir a meta em todas as séries em 2 sessões
+// seguidas → a app sugere subir de nível.
+//   gym: feita no ginásio logo depois do aquecimento, antes do treino
+//   principal. Cansa os mesmos músculos: conta no volume semanal
+//   (muscles = série inteira, sec = meia série) e na fadiga/contexto
+//   dos exercícios seguintes.
+//   days = dias da semana (0 = domingo).
+//   needs = só desbloqueia quando essa progressão estiver no último nível.
+// =====================================================================
+const CALI = [
+  {
+    key: 'lsit', title: 'L-sit', gym: true, days: [2, 5], muscles: ['abs'], sec: ['triceps'], where: 'Paralelas ou 2 bancos',
+    levels: [
+      { name: 'Suporte de braços esticados', sets: 3, target: 20, unit: 's', desc: 'Nas paralelas (ou entre 2 bancos), braços esticados, ombros para baixo e longe das orelhas, corpo direito. Aguenta sem dobrar os cotovelos.' },
+      { name: 'Tuck sit', sets: 3, target: 15, unit: 's', desc: 'Em suporte, sobe os joelhos dobrados até à altura da anca e aguenta. Costas direitas, ombros para baixo.' },
+      { name: 'L-sit com uma perna esticada', sets: 3, target: 10, unit: 's', desc: 'Como o tuck sit, mas com uma perna esticada à frente à altura da anca e a outra dobrada. Troca de perna em cada série.' },
+      { name: 'L-sit', sets: 3, target: 10, unit: 's', desc: 'As duas pernas esticadas e juntas à frente, à altura da anca, pontas dos pés esticadas. Braços esticados e ombros para baixo.' },
+    ],
+  },
+  {
+    key: 'mu_push', title: 'Muscle-up · empurrar', gym: true, days: [3], muscles: ['chest', 'triceps'], sec: ['shoulders'], dips: true, where: 'Barra direita',
+    levels: [
+      { name: 'Dips na barra direita', sets: 3, target: 8, unit: 'reps', desc: 'Em cima de uma barra direita (barra de elevações baixa ou Smith), mãos à largura dos ombros, corpo um pouco inclinado à frente. Desce até a barra chegar perto da barriga e empurra até esticar os braços.' },
+      { name: 'Dips na barra com transição', sets: 3, target: 5, unit: 'reps', desc: 'Começa por cima da barra, braços esticados. Desce até o peito chegar à barra, com os cotovelos para trás (como na saída do muscle-up), e volta a empurrar até esticar.' },
+    ],
+  },
+  {
+    key: 'mu_pull', title: 'Muscle-up · puxar', gym: true, days: [5], muscles: ['lats', 'biceps'], sec: ['upperback'], where: 'Barra de elevações',
+    levels: [
+      { name: 'Pull-ups explosivos até ao peito', sets: 3, target: 5, unit: 'reps', desc: 'Pega à largura dos ombros. Puxa o mais rápido que conseguires até o peito tocar (ou quase) na barra. Desce controlado.' },
+      { name: 'Pull-ups explosivos até à barriga', sets: 3, target: 5, unit: 'reps', desc: 'Ainda mais alto e mais rápido: leva a barra até à barriga, inclinando o corpo para trás e empurrando a barra em direção às ancas.' },
+      { name: 'Transição assistida', sets: 3, target: 3, unit: 'reps', desc: 'Com elástico (pés ou joelhos no elástico) ou numa barra baixa com os pés no chão: puxa até à barriga e passa os pulsos e o peito por cima da barra, acabando em suporte.' },
+      { name: 'Negativos de muscle-up', sets: 3, target: 3, unit: 'reps', desc: 'Sobe para cima da barra (com um salto ou um banco). Desce em 5 s: dips até ao peito na barra, transição para baixo e pull-up negativo até esticar os braços.' },
+      { name: 'Muscle-up completo', sets: 3, target: 3, unit: 'reps', needs: 'mu_push', desc: 'Pull-up explosivo até à barriga, passa os pulsos rapidamente por cima da barra e empurra (dips) até esticar. Começa com 1 por série se for preciso.' },
+    ],
+  },
+  {
+    key: 'hs', title: 'Pino contra a parede', gym: false, days: [6, 0], muscles: ['shoulders'], sec: ['triceps'], where: 'Em casa, numa parede livre',
+    levels: [
+      { name: 'Prancha com pés na parede', sets: 3, target: 30, from: 20, unit: 's', desc: 'Prancha de braços esticados, de costas para a parede, com os pés apoiados nela à altura da anca (corpo em L). Ombros por cima das mãos, abdominal apertado.' },
+      { name: 'Pino de peito virado para a parede', sets: 3, target: 30, unit: 's', desc: 'De barriga para a parede: sobe a andar com os pés pela parede até as mãos ficarem a 10–20 cm dela e o corpo direito. Empurra o chão, abdominal e glúteos apertados. Desce a andar.' },
+      { name: 'Tirar os pés da parede', sets: 3, target: 10, from: 5, unit: 's', desc: 'No pino de peito para a parede, afasta um pé e depois o outro e equilibra-te com os dedos das mãos. Volta a pôr os pés na parede antes de perder o equilíbrio.' },
+      { name: 'Pino livre', sets: 3, target: 30, unit: 's', desc: 'Perto da parede (para segurança), sobe com um impulso controlado e equilibra-te com os dedos das mãos e o abdominal apertado. Sai a rodar para o lado se cair.' },
+    ],
+  },
+];
+const CALI_REST = 60; // descanso entre séries de calistenia (s)
+const WRIST_WARMUP = { name: 'Aquecimento de pulsos', secs: 60, dose: '1 min', desc: 'Roda os pulsos nos dois sentidos. Depois, de quatro apoios com as mãos no chão (dedos para a frente, para os lados e para trás), balança o corpo devagar para a frente e para trás.' };

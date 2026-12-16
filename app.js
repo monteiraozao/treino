@@ -56,7 +56,6 @@ const TUE_QUAD_LIGHT = [
   T('hiper', ['quad_iso'], 3, [10, 15]),
   T('hiper', ['quad_light'], 3, [8, 12]),
   T('volume', ['lowerback'], 2, [12, 15]),
-  T('volume', ['core_stab'], 2, [8, 12]),
 ];
 // Segunda com press de ombros (sentado, com encosto): só quando o press de peito
 // da segunda é plano. Entra no lugar do isolamento de peito (empurrar≈puxar).
@@ -83,24 +82,24 @@ const TEMPLATES = {
     T('volume', ['biceps'], 2, [10, 15]),
     T('volume', ['triceps_iso'], 2, [10, 15]),
   ],
-  2: [ // Lower (foco nos posteriores, sem carga na lombar) — 17 séries.
+  2: [ // Lower (foco nos posteriores, sem carga na lombar) — 15 séries + L-sit (3).
        // Principal de força: leg curl pesado (deitado ou sentado); depois um leg
-       // curl de outro tipo, leg extension, gémeos, 45° hyperextension e core.
+       // curl de outro tipo, leg extension, gémeos e 45° hyperextension.
+       // O core deste dia é o L-sit (calistenia, antes do treino): sem core_stab.
     T('forca', ['ham_main'], 4, [6, 10]),
     T('hiper', ['legcurl'], 3, [10, 12]),    // leg curl de tipo diferente (sentado/deitado/de pé)
     T('hiper', ['quad_iso'], 3, [10, 15]),   // leg extension
     T('volume', ['calves'], 3, [12, 15]),
     T('volume', ['lowerback'], 2, [12, 15]), // 45° hyperextension só com peso do corpo, controlada
-    T('volume', ['core_stab'], 2, [8, 12]),  // estabilidade da coluna: dead bug, prancha RKC/com peso, ab wheel, body saw
   ],
-  3: [ // Push — 17 séries (2026-12-16). Press de peito de força (ângulo oposto ao
-       // de segunda), fly com o ângulo oposto ao do press, ombro lateral e
-       // 2 tríceps (1 acima da cabeça + 1 de empurrar para baixo). SEM press de ombros.
+  3: [ // Push — 14 séries + dips na barra (3, calistenia antes do treino) = 17.
+       // Press de peito de força (ângulo oposto ao de segunda), fly com o ângulo
+       // oposto ao do press, ombro lateral e tríceps acima da cabeça. O tríceps
+       // de empurrar para baixo saiu: os dips na barra fazem esse papel. SEM press de ombros.
     T('forca', ['press_heavy'], 4, [5, 8]),
     T('hiper', ['chest_iso'], 3, [10, 15]),
     T('volume', ['lateral'], 4, [12, 20]),
     T('volume', ['tri_overhead'], 3, [10, 15]),
-    T('volume', ['tri_push'], 3, [10, 15]),
   ],
   4: [ // Pull — 18 séries. Máx. 2 puxadas/remadas compostas; deltoide posterior; máx. 2 de bíceps
     T('forca', ['vpull_heavy'], 4, [5, 8]),
@@ -110,11 +109,12 @@ const TEMPLATES = {
     T('volume', ['biceps'], 3, [10, 12]),
     T('volume', ['biceps2'], 2, [12, 15]),
   ],
-  5: [ // Legs (agachamento) — 18 séries. Principal: variante de agachamento (sem leg press).
+  5: [ // Legs (agachamento) — 16 séries + L-sit e pull-ups explosivos (6, calistenia).
+       // Principal: variante de agachamento (sem leg press). A adução saiu para
+       // a calistenia caber no mesmo tempo.
     T('forca', ['squat_heavy'], 4, [5, 8]),
     T('hiper', ['quad_iso'], 3, [8, 12]),
     T('volume', ['legcurl'], 3, [12, 15]),   // posteriores leves
-    T('volume', ['adductors'], 2, [12, 15]),
     T('volume', ['calves'], 4, [12, 15]),
     T('volume', ['core_stab'], 2, [8, 12]),  // estabilidade da coluna: dead bug, prancha RKC/com peso, ab wheel, body saw
   ],
@@ -405,7 +405,7 @@ const planNames = (plan) => (plan ? Object.values(plan.days).flat().map((s) => s
 //     movimento pesado 2 vezes (ex. 2 supinos pesados).
 // Se o plano gerado falhar, é gerado de novo.
 // ---------------------------------------------------------------------
-const RULES_VERSION = 11; // sobe quando as regras mudam: o plano atual é refeito
+const RULES_VERSION = 12; // sobe quando as regras mudam: o plano atual é refeito
 const LEG_PATTERNS = ['squat', 'hinge'];
 const PATTERN_PT = { squat: 'agachamento', hinge: 'peso morto', hpress: 'supino', vpress: 'press de ombros', row: 'remada', vpull: 'puxada' };
 const DAY_PATTERN = { 2: 'ham', 5: 'squat' }; // principal obrigatório: terça leg curl/pull-through, sexta agachamento
@@ -443,7 +443,8 @@ function dayProblems(dow, slots) {
   const seen = new Set();
   for (const { p } of heavy) { if (seen.has(p)) errs.push(`2 exercícios pesados de ${PATTERN_PT[p]}`); seen.add(p); }
   const want = DAY_PATTERN[dow];
-  if (want && !slots.some((s) => (exOf(s).groups || []).includes('core_stab'))) errs.push('falta um exercício de estabilidade da coluna (dead bug, prancha RKC, ab wheel…)');
+  // Core: um exercício de estabilidade da coluna, ou o L-sit da calistenia nesse dia
+  if (want && !slots.some((s) => (exOf(s).groups || []).includes('core_stab')) && !caliOfDay(dow).some((c) => c.muscles.includes('abs'))) errs.push('falta um exercício de estabilidade da coluna (dead bug, prancha RKC, ab wheel…)');
   if (want === 'ham') {
     if (!slots.length || !(exOf(slots[0]).groups || []).includes('ham_main') || slots[0].role !== 'forca') errs.push('o exercício principal tem de ser um leg curl pesado (deitado ou sentado)');
     if (slots.some((s) => movePattern(LIB[s.name]) === 'squat' && !exOf(s).light)) errs.push('não pode ter agachamento pesado neste dia');
@@ -593,7 +594,7 @@ function weekRuleProblems(plan) {
   if (mon && wed && chestAngle(exOf(mon)) === chestAngle(exOf(wed)))
     errs.push(`peito: ${mon.name} (segunda) e ${wed.name} (quarta) são os dois ${chestAngle(exOf(mon)) === 'inclinado' ? 'inclinados' : 'planos'}`);
   if (!all.some(isTriOverhead)) errs.push('falta tríceps acima da cabeça na semana (cabeça longa)');
-  if (!all.some(isTriPushdown)) errs.push('falta tríceps de empurrar para baixo (pushdown, skull crusher ou dips) na semana');
+  if (!all.some(isTriPushdown) && !CALI.some((c) => c.gym && c.dips)) errs.push('falta tríceps de empurrar para baixo (pushdown, skull crusher ou dips) na semana');
   return errs;
 }
 const PUSH_MUSCLES = ['chest', 'shoulders', 'triceps'], PULL_MUSCLES = ['lats', 'upperback', 'rear', 'biceps'];
@@ -602,11 +603,17 @@ function balanceProblems(dow, slots) {
   const exs = slots.map(exOf);
   const count = (f) => exs.filter(f).length;
   const total = slots.reduce((t, s) => t + (s.sets || 0), 0);
-  if (slots.every((s) => s.sets) && (total < MIN_SETS || total > MAX_SETS)) errs.push(`tem ${total} séries (tem de ficar entre ${MIN_SETS} e ${MAX_SETS})`);
+  // Calistenia antes do treino conta para o mínimo (o máximo é só do treino de ginásio)
+  const cali = caliSetsOf(dow);
+  if (slots.every((s) => s.sets) && (total + cali < MIN_SETS || total > MAX_SETS)) errs.push(`tem ${total}${cali ? ` + ${cali} de calistenia` : ''} séries (tem de ficar entre ${MIN_SETS} e ${MAX_SETS})`);
   if (dow === 2 || dow === 5) return errs;
   // Tríceps e bíceps (em todos os dias de tronco)
   const tri = slots.filter((s) => isTricepsIso(exOf(s)));
-  if (dow === 3) {
+  if (dow === 3 && caliOfDay(3).some((c) => c.dips)) {
+    // Push com dips na barra (calistenia): 1 tríceps acima da cabeça (até 3 séries)
+    if (tri.length !== 1 || tri[0].sets > 3 || !isTriOverhead(exOf(tri[0])))
+      errs.push('o Push tem 1 tríceps acima da cabeça (até 3 séries); os dips na barra fazem de tríceps de empurrar');
+  } else if (dow === 3) {
     // Push: 2 tríceps de 3 séries, 1 acima da cabeça + 1 de empurrar para baixo
     if (tri.length !== 2 || tri.some((s) => s.sets > 3) || !tri.some((s) => isTriOverhead(exOf(s))) || !tri.some((s) => isTriPushdown(exOf(s))))
       errs.push('o Push tem 2 tríceps: 1 acima da cabeça + 1 de empurrar para baixo (até 3 séries cada)');
@@ -670,10 +677,87 @@ function exerciseVolume(name) {
   if (ex.type === 'Composto') for (const m of ex.sec || []) if (VOL_OF[m] && !credit[VOL_OF[m]]) credit[VOL_OF[m]] = 0.5;
   return credit;
 }
+// ---------------------------------------------------------------------
+// CALISTENIA (CALI em extras.js): progressões por níveis feitas antes do
+// treino principal (ginásio) ou ao fim de semana em casa (pino).
+//   db.cali[key]    = nível atual (índice)
+//   db.caliLog[key] = [{ date, level, sets: [reps ou s], met }]
+// Meta cumprida = todas as séries com reps/tempo ≥ meta. 2 sessões
+// seguidas com a meta cumprida → sugere o nível seguinte.
+// ---------------------------------------------------------------------
+const CALI_BY = Object.fromEntries(CALI.map((c) => [c.key, c]));
+function caliOfDay(dow) { return CALI.filter((c) => c.gym && c.days.includes(dow)); }
+function caliLevel(key) { const c = CALI_BY[key]; return Math.max(0, Math.min(((db && db.cali) || {})[key] || 0, c.levels.length - 1)); }
+function caliLvl(key, level = caliLevel(key)) { return CALI_BY[key].levels[level]; }
+function caliSetsOf(dow) { return caliOfDay(dow).reduce((t, c) => t + caliLvl(c.key).sets, 0); }
+// Séries contam como num composto: músculos principais 1, secundários ½
+function caliCredit(c) {
+  const credit = {};
+  for (const m of c.muscles) if (VOL_OF[m]) credit[VOL_OF[m]] = 1;
+  for (const m of c.sec || []) if (VOL_OF[m] && !credit[VOL_OF[m]]) credit[VOL_OF[m]] = 0.5;
+  return credit;
+}
+// Fadiga: quanto uma série de calistenia pesa no músculo principal de um exercício
+function caliOverlap(c, ex) {
+  const m = ((ex || {}).muscles || [])[0];
+  if (!m) return 0;
+  return c.muscles.includes(m) ? 1 : (c.sec || []).includes(m) ? 0.5 : 0;
+}
+// Séries de calistenia (do dia) que cansam o músculo deste exercício; setsOf(c) = séries feitas/planeadas
+function caliPrior(dow, name, setsOf = (c) => caliLvl(c.key).sets) {
+  const ex = LIB[name] || RETIRED[name];
+  return caliOfDay(dow).reduce((t, c) => t + caliOverlap(c, ex) * setsOf(c), 0);
+}
+const caliMet = (lvl, vals) => vals.length >= lvl.sets && vals.every((v) => v >= lvl.target);
+function caliRecord(key, date, level, vals) {
+  const log = ((db.caliLog ||= {})[key] ||= []).filter((x) => x.date !== date);
+  if (vals.length) log.push({ date, level, sets: vals, met: caliMet(caliLvl(key, level), vals) });
+  log.sort((a, b) => a.date.localeCompare(b.date));
+  db.caliLog[key] = log;
+}
+// Estado da progressão: pronto para subir? bloqueado por outra parte?
+function caliStatus(key) {
+  const c = CALI_BY[key], level = caliLevel(key), lvl = c.levels[level];
+  const log = (db.caliLog || {})[key] || [];
+  const last2 = log.slice(-2);
+  const ready = last2.length === 2 && last2.every((x) => x.level === level && x.met);
+  const next = c.levels[level + 1] || null;
+  const needs = next && next.needs ? CALI_BY[next.needs] : null;
+  const blocked = needs && caliLevel(needs.key) < needs.levels.length - 1 ? needs : null;
+  return { c, level, lvl, next, ready, blocked, last: log[log.length - 1] || null };
+}
+function caliSetLevel(key, level) {
+  const c = CALI_BY[key];
+  level = Math.max(0, Math.min(level, c.levels.length - 1));
+  const nx = c.levels[level];
+  if (nx.needs && level > caliLevel(key)) {
+    const n = CALI_BY[nx.needs];
+    if (caliLevel(n.key) < n.levels.length - 1) return `Primeiro, ${n.title.toLowerCase()} no último nível (${n.levels[n.levels.length - 1].name}).`;
+  }
+  (db.cali ||= {})[key] = level;
+  return null;
+}
+const caliDose = (lvl) => `${lvl.sets} × ${lvl.from ? `${lvl.from}–` : ''}${lvl.target} ${lvl.unit === 's' ? 's' : 'reps'}`;
+const caliUnit = (lvl) => (lvl.unit === 's' ? 's' : 'reps');
+// Séries de um registo (no treino: draft.cali; em casa: db.night[iso].cali), refeitas se o nível mudou
+function caliState(holder, key) {
+  const level = caliLevel(key), lvl = caliLvl(key, level);
+  holder.cali ||= {};
+  let st = holder.cali[key];
+  if (!st || (st.level !== level && !st.sets.some((x) => x.done))) st = holder.cali[key] = { level, sets: [] };
+  while (st.sets.length < lvl.sets) st.sets.push({ v: '', done: false });
+  return st;
+}
+const caliVals = (st) => st.sets.filter((x) => x.done).map((x) => num(x.v) ?? 0);
+
 function weeklyVolume(plan) {
   const v = Object.fromEntries(Object.keys(VOL_GROUPS).map((g) => [g, 0]));
-  for (const dow of [1, 2, 3, 4, 5]) for (const s of plan.days[dow] || []) {
-    for (const [g, c] of Object.entries(exerciseVolume(s.name))) v[g] += c * (s.sets || 0);
+  for (const dow of [1, 2, 3, 4, 5]) {
+    for (const s of plan.days[dow] || []) {
+      for (const [g, c] of Object.entries(exerciseVolume(s.name))) v[g] += c * (s.sets || 0);
+    }
+    // Calistenia antes do treino: conta no volume (dips = peito + tríceps, L-sit = core…)
+    for (const cl of caliOfDay(dow)) for (const [g, c] of Object.entries(caliCredit(cl))) v[g] += c * caliLvl(cl.key).sets;
   }
   return v;
 }
@@ -1182,7 +1266,7 @@ const equipStep = (name, w) => ((LIB[name] || {}).equip === 'Halteres' ? (w <= 1
 // Peso sugerido para hoje, a comparar com o contexto da última vez.
 //   Mais séries dos mesmos músculos antes do que da última vez → 5–10% abaixo.
 //   Mais cedo no treino → o mesmo ou mais (o de uma sessão com contexto parecido).
-function contextSuggestion(name, prior) {
+function contextSuggestion(name, prior, cali = 0) {
   const st = db.exercises[name] || {};
   const last = lastPerformance(name);
   const base = num(st.next) ?? (last ? Math.max(...last.sets.map((x) => x.w || 0)) : null);
@@ -1197,7 +1281,7 @@ function contextSuggestion(name, prior) {
     if (w >= base) w = Math.round((base - equipStep(name, base)) * 100) / 100;
     if (w <= 0 || w < base * 0.85) w = base; // o passo do equipamento é grande demais: mantém e conta com menos reps
     out.w = w; out.adj = w < base ? -pct : 0;
-    out.note = `Hoje vem depois de mais trabalho de ${mus} (${fmtKg(prior)} séries antes; da última vez ${fmtKg(ref)}). `
+    out.note = `Hoje vem depois de mais trabalho de ${mus} (${fmtKg(prior)} séries antes${cali ? `, ${fmtKg(cali)} da calistenia` : ''}; da última vez ${fmtKg(ref)}). `
       + (w < base ? `Sugestão ${Math.round(pct * 100)}% abaixo: ${fmtKg(w)} kg em vez de ${fmtKg(base)} kg.` : `Mantém ${fmtKg(w)} kg e conta com menos reps.`);
   } else if (diff <= -CTX_GAP) {
     const sim = similarContext(name, prior);
@@ -1505,6 +1589,7 @@ function planBalance(idx) {
   const planned = weeklyVolume(plan);
   const done = Object.fromEntries(Object.keys(VOL_GROUPS).map((g) => [g, 0]));
   for (const x of sessions) for (const e of x.entries) for (const [g, c] of Object.entries(exerciseVolume(e.exercise))) done[g] += c * e.sets.length;
+  for (const x of sessions) for (const k of x.cali || []) if (CALI_BY[k.key]) for (const [g, c] of Object.entries(caliCredit(CALI_BY[k.key]))) done[g] += c * k.sets.length;
   const muscles = Object.keys(VOL_GROUPS).map((g) => ({ g, done: Math.round(done[g] * 10) / 10, planned: Math.round(planned[g] * weeks * 10) / 10, perWeek: Math.round((done[g] / weeks) * 10) / 10 }));
   // Treinos feitos vs planeados (sem os dias sem ginásio)
   const offIn = (db.off || []).filter((d) => d >= start && d < until && !isRestDay(parseDate(d).getDay())).length;
@@ -1604,7 +1689,9 @@ function getDraft(iso, dow) {
       return ex;
     }
     // Peso sugerido conforme o contexto (o que vem antes no treino de hoje)
-    const sug = contextSuggestion(slot.name, priorSets(names, i, (j) => slots[j].sets));
+    // Calistenia antes do treino (dips, L-sit, pull-ups explosivos) também cansa estes músculos
+    const cp = caliPrior(dow, slot.name);
+    const sug = contextSuggestion(slot.name, priorSets(names, i, (j) => slots[j].sets) + cp, cp);
     let startW = sug.w ?? '';
     if (startW !== '' && mod.wFactor !== 1 && startW > 0) startW = roundEquip(slot.name, startW * mod.wFactor);
     return {
@@ -1615,6 +1702,7 @@ function getDraft(iso, dow) {
       ...(dropToday ? { drops: newDrops() } : {}),
     };
   });
+  for (const c of caliOfDay(dow)) caliState(draft, c.key);
   draft.ramp ||= [];
   draft.warmup ||= [];
   draft.stretch ||= [];
@@ -1637,6 +1725,14 @@ function finishWorkout(draft) {
   // Contexto: posição no treino e séries dos mesmos músculos feitas antes
   const names = draft.entries.map((e) => e.exercise);
   const doneSets = draft.entries.map((e) => e.sets.filter((s) => s.done && !s.warm).length);
+  // Calistenia feita antes do treino: entra no histórico, na progressão por níveis e na fadiga
+  const caliDone = caliOfDay(draft.dow).map((c) => {
+    const st = (draft.cali || {})[c.key];
+    const vals = st ? caliVals(st) : [];
+    const lvl = caliLvl(c.key, st ? st.level : caliLevel(c.key));
+    return { c, st, vals, lvl };
+  });
+  const caliSetsDone = (c) => (caliDone.find((x) => x.c === c) || { vals: [] }).vals.length;
   draft.entries.forEach((e, i) => {
     const slot = slots.find((s) => s.id === e.slotId);
     const mk = (s) => ({ w: num(s.w) ?? 0, r: num(s.r) ?? 0, rir: hasRir(s.rir) ? s.rir : null });
@@ -1647,10 +1743,14 @@ function finishWorkout(draft) {
     const drops = (e.drops || []).filter((d) => d.done).map((d) => ({ w: num(d.w) ?? 0, r: num(d.r) ?? 0 }));
     // Os drops ficam no histórico mas não contam para a progressão nem para os recordes
     entries.push({ slotId: e.slotId, exercise: e.exercise, role: slot.role, repMin: slot.repMin, repMax: slot.repMax, planned: e.sets.length, sets,
-      pos: i + 1, prior: priorSets(names, i, (j) => doneSets[j]),
+      pos: i + 1, prior: priorSets(names, i, (j) => doneSets[j]) + caliPrior(draft.dow, e.exercise, caliSetsDone),
       ...(warm.length ? { warm } : {}), ...(drops.length ? { drops } : {}) });
   });
-  if (!entries.length) return null;
+  const cali = caliDone.filter((x) => x.vals.length).map(({ c, st, vals, lvl }) => {
+    caliRecord(c.key, draft.date, st.level, vals);
+    return { key: c.key, title: c.title, level: st.level, name: lvl.name, unit: lvl.unit, target: lvl.target, sets: vals, met: caliMet(lvl, vals) };
+  });
+  if (!entries.length && !cali.length) return null;
 
   for (const e of entries) {
     // Recordes: compara com tudo o que está para trás
@@ -1752,12 +1852,17 @@ function finishWorkout(draft) {
     e.next = st.next;                         // sugestão que saiu desta sessão (para comparar contextos)
   }
 
+  for (const x of cali) {
+    const stt = caliStatus(x.key);
+    if (stt.ready && stt.next && !stt.blocked) changes.push(`↑ ${x.title}: meta cumprida 2 vezes seguidas, sobe para ${stt.next.name}`);
+  }
   const session = {
     ...(draft.checkin ? { checkin: { ...draft.checkin, bad: badDay, adjusted } } : {}),
     ...(deloadDay ? { deload: true } : {}),
     ...(overrideOf(draft.dow, draft.date) ? { changed: overrideOf(draft.dow, draft.date).why } : {}),
     id: uid(), date: draft.date, dow: draft.dow, dayName: DAY_NAMES[draft.dow],
     plan: planIndex(draft.date) + 1, week: weekInPlan(draft.date), entries, changes, prs,
+    ...(cali.length ? { cali } : {}),
     warmup: (draft.warmup || []).filter(Boolean).length,
     stretch: (draft.stretch || []).filter(Boolean).length,
     routineNames: [...((getPlan(planIndex(draft.date)).warmup || {})[draft.dow] || []), ...((getPlan(planIndex(draft.date)).stretch || {})[draft.dow] || [])],
@@ -1774,7 +1879,7 @@ function autoFinishOldDrafts() {
   const today = todayIso();
   for (const [key, d] of Object.entries(db.drafts)) {
     if (d.date >= today) continue;
-    if (d.entries.some((e) => e.sets.some((s) => s.done)) && !isRestDay(d.dow)) finishWorkout(d);
+    if ((d.entries.some((e) => e.sets.some((s) => s.done)) || Object.values(d.cali || {}).some((c) => c.sets.some((x) => x.done))) && !isRestDay(d.dow)) finishWorkout(d);
     delete db.drafts[key];
   }
   save();
@@ -1974,13 +2079,13 @@ function renderTreino() {
   if ((db.off || []).includes(dayIso)) { view.innerHTML = `<div class="chips">${chips}</div>${banners}${offCard(dow, dayIso)}`; return; }
   const slots = daySlots(dow, iso);
   const { prim, sec } = dayMuscles(slots);
-  const totalSets = slots.reduce((t, s) => t + s.sets, 0);
+  const totalSets = slots.reduce((t, s) => t + s.sets, 0) + caliSetsOf(dow);
   const todayCard = `
     <div class="card today-card">
       ${bodySvg(prim, sec)}
       <div>
         <div class="today-stats">
-          <div><b>${slots.length}</b>exercícios</div><div><b>${totalSets}</b>séries</div><div><b>≈${estimateMinutes(slots)}</b>min</div>
+          <div><b>${slots.length}</b>exercícios</div><div><b>${totalSets}</b>séries</div><div><b>≈${estimateMinutes(slots) + (caliOfDay(dow).length ? caliMinutes(dow) : 0)}</b>min</div>
         </div>
         <div class="muscle-list">
           ${[...prim].map((m) => `<span class="tag p">${MUSCLE_PT[m] || m}</span>`).join('')}
@@ -2002,6 +2107,7 @@ function renderTreino() {
   view.innerHTML = `<div class="chips">${chips}</div>${banners}${overrideNote(dow, iso)}${checkinCard(draft)}${todayCard}
     <button class="btn btn-block sum-open" data-action="summary">📋 Resumo do dia</button>
     ${warmupCard(plan.warmup[dow] || [], draft)}
+    ${caliCard(dow, draft)}
     ${slots.map((slot, i) => exerciseCard(slot, draft.entries[i], i === firstStrengthIndex(slots) ? draft : null)).join('')}
     ${stretchCard(plan.stretch[dow] || [], draft)}
     ${CARDIO_DAYS.includes(dow) ? cardioCard(draft) : ''}
@@ -2027,13 +2133,19 @@ function pickNight(day, avoid = new Set(), gym = new Set()) {
   const order = (list) => list.map((x) => [rnd(), x]).sort((a, b) => a[0] - b[0]).map((p) => p[1])
     .sort((a, b) => avoid.has(a.name) - avoid.has(b.name));
   const extra = order(NIGHT_ROUTINE.filter((x) => x.cat === 'outra' && !inGym(x)));
-  return NIGHT_PLAN.flatMap((cat) => {
+  const out = NIGHT_PLAN.flatMap((cat) => {
     const list = NIGHT_ROUTINE.filter((x) => x.cat === cat);
     if (list.every((x) => x.fixed)) return list;
-    const free = order(list.filter((x) => !inGym(x)));
+    const [lo, hi] = cat === 'postura' ? NIGHT_POSTURE : [1, 1];
+    const got = order(list.filter((x) => !inGym(x))).slice(0, hi);
     // Zona toda feita no ginásio → outra zona em falta
-    return (free.length ? free : extra.splice(0, 1)).slice(0, 1);
+    while (got.length < lo && extra.length) got.push(extra.shift());
+    return got;
   });
+  // Postura: 3 só quando o 3.º ainda cabe nos 15 min
+  const posture = out.filter((x) => x.cat === 'postura');
+  if (posture.length > NIGHT_POSTURE[0] && nightSecs(out) > NIGHT_MAX_SECS) out.splice(out.lastIndexOf(posture[posture.length - 1]), 1);
+  return out;
 }
 // Nomes do aquecimento e dos alongamentos do ginásio num dia: os do treino
 // planeado (se não foi marcado "sem ginásio") e os de treinos feitos/começados.
@@ -2062,7 +2174,8 @@ function nightRoutine(iso) {
   const yesterday = new Set(pickNight(day - 1, new Set(pickNight(day - 2).map((x) => x.name)), gymRoutineNames(y)).map((x) => x.name));
   return pickNight(day, yesterday, gymRoutineNames(iso)); // nunca igual à noite anterior nem ao ginásio
 }
-const nightMins = (list) => Math.round(list.reduce((t, x) => t + x.secs + 15, 0) / 60);
+const nightSecs = (list) => list.reduce((t, x) => t + x.secs + 15, 0); // + ~15 s para mudar de exercício
+const nightMins = (list) => Math.round(nightSecs(list) / 60);
 const nightState = (iso) => ((db.night ||= {})[iso] ||= { done: [] });
 // Ao marcar/saltar o 1.º, guarda a lista para não mudar a meio da noite
 function nightLock(iso) { const st = nightState(iso); st.skip ||= []; if (!st.names) st.names = nightRoutine(iso).map((x) => x.name); return st; }
@@ -2071,7 +2184,7 @@ function nightCard(iso) {
   const done = list.filter((_, i) => st.done[i]).length;
   const skipped = list.filter((_, i) => !st.done[i] && skip[i]).length;
   const gym = gymRoutineNames(iso).size > 0;
-  const CAT = { toracica: 'Torácica', anca: 'Anca', flexores: 'Flexores da anca', posteriores: 'Posteriores', peito: 'Peito e ombros', core: 'Core', outra: 'Outra zona' };
+  const CAT = { toracica: 'Torácica', anca: 'Anca', flexores: 'Flexores da anca', posteriores: 'Posteriores', peito: 'Peito e ombros', postura: 'Postura', core: 'Core', outra: 'Outra zona' };
   const items = list.map((x, i) => {
     const sk = !st.done[i] && skip[i];
     const btn = sk ? '' : `<button class="btn btn-sm play" data-action="night-timer" data-iso="${iso}" data-i="${i}" data-secs="${x.secs}" data-side="${x.side ? 1 : 0}">▶ ${fmtSec(x.secs)}</button>`;
@@ -2082,9 +2195,9 @@ function nightCard(iso) {
     </div>`;
   }).join('');
   const end = done === list.length ? ' · 🌸 rotina completa, bom descanso!' : done + skipped === list.length ? ' · rotina terminada, bom descanso!' : '';
-  return `<div class="card routine-card">
+  return `<div class="card routine-card night-card">
       <div class="row"><h2 style="margin:0">🌙 Rotina da noite</h2><span class="spacer"></span><span class="tag">~${nightMins(list)} min · em casa</span></div>
-      <p class="small muted" style="margin:4px 0 6px">Todos os dias, antes de dormir, separada do treino. Torácica e anca todas as noites; posteriores, flexores da anca, peito/ombros e core variam de dia para dia${gym ? ', sem repetir o aquecimento nem os alongamentos do ginásio de hoje' : ''}. Movimentos calmos, alongamentos de 30–45 s, nada intenso.</p>
+      <p class="small muted" style="margin:4px 0 6px">Todos os dias, antes de dormir, separada do treino. Torácica e anca todas as noites; posteriores, flexores da anca, peito/ombros e 2–3 de postura (costas e ombros) variam de dia para dia${gym ? ', sem repetir o aquecimento nem os alongamentos do ginásio de hoje' : ''}. Movimentos calmos, alongamentos de 30–45 s, nada intenso.</p>
       <p class="small"><b>${done}/${list.length}</b> feitos${skipped ? ` · ${skipped} ${skipped === 1 ? 'saltado' : 'saltados'}` : ''}${end}</p>
       ${items}
     </div>`;
@@ -2092,7 +2205,9 @@ function nightCard(iso) {
 function renderNoite() {
   const iso = todayIso();
   setHeader('Rotina da noite', `${DIAS[new Date().getDay()]}, ${fmtDate(iso)}`);
-  $('#view-noite').innerHTML = `${nightCard(iso)}${mobilityCard()}${flexDue() ? flexCard() : ''}`;
+  const wd = new Date().getDay();
+  const hs = CALI_BY.hs.days.includes(wd) ? handstandCard(iso) : '';
+  $('#view-noite').innerHTML = `${hs}${nightCard(iso)}${mobilityCard()}${flexDue() ? flexCard() : ''}`;
 }
 
 // Dias com mobilidade: aquecimento/alongamentos nos treinos, rotina da noite
@@ -2141,6 +2256,70 @@ function flexCard() {
     </div>
     ${hist}
   </div>`;
+}
+
+// Bloco de uma progressão de calistenia: nível, descrição, séries a registar
+// (reps ou segundos), meta para subir e sugestão de subir de nível.
+// ctx = 'gym' (rascunho do treino) ou 'home' (db.night[iso], fim de semana)
+function caliBlock(key, st, ctx, iso) {
+  const stt = caliStatus(key), c = stt.c, lvl = caliLvl(key, st.level), n = c.levels.length;
+  const unit = caliUnit(lvl), hold = lvl.unit === 's';
+  const data = `data-key="${key}" data-ctx="${ctx}" data-iso="${iso}"`;
+  const rows = st.sets.map((x, j) => `<div class="set cali-set ${x.done ? 'done' : ''}" data-cali="${key}" data-ctx="${ctx}" data-iso="${iso}" data-j="${j}">
+      <span class="n">${j + 1}</span>
+      <div class="inp"><input type="text" inputmode="numeric" data-cali-v value="${esc(x.v)}" placeholder="${lvl.target}" aria-label="${hold ? 'Segundos' : 'Repetições'} série ${j + 1}"><span>${unit}</span></div>
+      ${hold ? `<button class="btn btn-sm play" data-action="cali-timer" ${data} data-j="${j}">▶ ${lvl.target} s</button>` : '<span></span>'}
+      <button class="check" data-action="cali-tick" ${data} data-j="${j}" aria-label="Marcar série ${j + 1} como feita">✓</button>
+    </div>`).join('');
+  const last = stt.last ? `<p class="small muted" style="margin:4px 0 0">Última vez (${fmtDate(stt.last.date)}${stt.last.level !== stt.level ? `, nível ${stt.last.level + 1}` : ''}): ${stt.last.sets.join(', ')} ${unit}${stt.last.met ? ' · meta cumprida ✓' : ''}</p>` : '';
+  let hint = '';
+  if (stt.ready && stt.next && !stt.blocked) hint = `<div class="hint hint-up">Cumpriste a meta em 2 sessões seguidas. Sobe para o nível ${stt.level + 2}: <b>${esc(stt.next.name)}</b> (${caliDose(stt.next)}).<br><button class="btn btn-sm btn-soft" style="margin-top:8px" data-action="cali-level" ${data} data-to="${stt.level + 1}">Subir para o nível ${stt.level + 2}</button></div>`;
+  else if (stt.ready && stt.blocked) hint = `<div class="hint hint-ctx">Meta cumprida 2 vezes seguidas. O nível seguinte (${esc(stt.next.name)}) só quando ${esc(stt.blocked.title.toLowerCase())} também estiver no último nível (${esc(stt.blocked.levels[stt.blocked.levels.length - 1].name)}). Até lá, mantém e faz as reps mais limpas.</div>`;
+  else if (stt.ready && !stt.next) hint = `<div class="hint hint-up">Meta do último nível cumprida 2 vezes seguidas 🌸 Continua: ${hold ? 'acrescenta 5 s por série aos poucos' : 'acrescenta 1 rep por série aos poucos'}.</div>`;
+  const goal = stt.next ? `Meta para subir: ${lvl.sets} × ${lvl.target} ${unit} em 2 sessões seguidas` : `Último nível: meta ${lvl.sets} × ${lvl.target} ${unit}`;
+  return `<div class="cali" data-cali-block="${key}">
+    <div class="row cali-head"><span class="tag">${esc(c.title)}</span><span class="small muted">nível ${st.level + 1}/${n}</span><span class="spacer"></span>
+      <button class="btn btn-sm btn-ghost" data-action="cali-level" ${data} data-to="${st.level - 1}" ${st.level ? '' : 'disabled'} aria-label="Nível anterior">◀</button>
+      <button class="btn btn-sm btn-ghost" data-action="cali-level" ${data} data-to="${st.level + 1}" ${st.level < n - 1 ? '' : 'disabled'} aria-label="Nível seguinte">▶</button></div>
+    <h3 style="margin:6px 0 2px">${esc(lvl.name)} <span class="dose">${caliDose(lvl)}</span></h3>
+    <p class="small" style="margin:0 0 4px">${esc(lvl.desc)}</p>
+    <p class="small muted" style="margin:0 0 6px">${goal}. ${esc(c.where)}.</p>
+    ${hint}${rows}${last}
+  </div>`;
+}
+function caliCard(dow, draft) {
+  const list = caliOfDay(dow);
+  if (!list.length) return '';
+  const sets = list.reduce((t, c) => t + caliLvl(c.key).sets, 0);
+  return `<div class="card routine-card cali-card"><div class="row"><h2 style="margin:0">🤸 Calistenia</h2><span class="spacer"></span><span class="tag">${sets} séries · ~${caliMinutes(dow)} min</span></div>
+    <p class="small muted" style="margin:4px 0 6px">Logo depois do aquecimento, antes do treino. Conta no volume semanal e os pesos sugeridos a seguir já têm em conta este cansaço. Descanso ~${CALI_REST} s entre séries.</p>
+    ${list.map((c) => caliBlock(c.key, caliState(draft, c.key), 'gym', draft.date)).join('<hr class="cali-hr">')}
+  </div>`;
+}
+function caliMinutes(dow) {
+  const secs = caliOfDay(dow).reduce((t, c) => { const l = caliLvl(c.key); return t + l.sets * ((l.unit === 's' ? l.target : 20) + CALI_REST); }, 0);
+  return Math.max(1, Math.round(secs / 60));
+}
+// Fim de semana (separador Noite): pino contra a parede, ~10 min antes da rotina da noite
+function handstandCard(iso) {
+  const st = nightState(iso);
+  const hs = caliState(st, 'hs');
+  return `<div class="card routine-card cali-card">
+    <div class="row"><h2 style="margin:0">🤸 Pino contra a parede</h2><span class="spacer"></span><span class="tag">~10 min · fim de semana</span></div>
+    <p class="small muted" style="margin:4px 0 6px">Antes da rotina da noite. Primeiro 1 min de pulsos; depois o nível em que estás. Descanso ~${CALI_REST} s entre séries.</p>
+    <div class="routine ${st.wrist ? 'done' : ''}">
+      <button class="tick" data-action="wrist-tick" data-iso="${iso}" aria-label="Marcar como feito">✓</button>
+      <div class="routine-txt"><b>${esc(WRIST_WARMUP.name)}</b> <span class="dose">${WRIST_WARMUP.dose}</span><p>${esc(WRIST_WARMUP.desc)}</p></div>
+      <div class="routine-btns"><button class="btn btn-sm play" data-action="wrist-timer" data-iso="${iso}">▶ ${fmtSec(WRIST_WARMUP.secs)}</button></div>
+    </div>
+    ${caliBlock('hs', hs, 'home', iso)}
+  </div>`;
+}
+// Registo da calistenia (treino ou casa) + atualização do histórico de casa
+function caliHolder(ctx, iso) { return ctx === 'home' ? nightState(iso) : getDraft(iso, ui.dow); }
+function caliSaveHome(iso) {
+  const st = nightState(iso), hs = st.cali && st.cali.hs;
+  if (hs) caliRecord('hs', iso, hs.level, caliVals(hs));
 }
 
 function routineItem(kind, i, done, title, dose, desc, extra = '') {
@@ -2593,6 +2772,7 @@ function renderPlano() {
       </details>`).join('');
     return `<div class="card">
       <div class="row"><h2 style="margin:0">${DIAS[d]} · ${DAY_NAMES[d]}</h2><span class="spacer"></span><span class="small muted">${slots.length} ex. · ${sets} séries · ≈${estimateMinutes(slots)} min</span></div>
+      ${caliOfDay(d).length ? `<p class="small cali-plan">🤸 Antes do treino: ${caliOfDay(d).map((c) => `<b>${esc(c.title)}</b> (nível ${caliLevel(c.key) + 1}: ${esc(caliLvl(c.key).name)}, ${caliDose(caliLvl(c.key))})`).join(' · ')} · +${caliSetsOf(d)} séries, ~${caliMinutes(d)} min</p>` : ''}
       ${items}
       <button class="btn btn-sm" style="margin-top:10px" data-action="add-ex" data-dow="${d}">+ Adicionar exercício</button>
     </div>`;
@@ -2740,6 +2920,7 @@ function daySummary(dow, iso = todayIso()) {
         + (e.warm && e.warm.length ? ` (aquec. ${e.warm.map((x) => `${fmtKg(x.w)}×${x.r}`).join(', ')})` : ''),
     }));
     const notes = done.entries.filter((e) => (db.notes[e.exercise] || '').trim()).map((e) => ({ name: e.exercise, text: db.notes[e.exercise].trim() }));
+    rows.unshift(...(done.cali || []).map((k) => ({ name: `${k.title}: ${k.name}`, text: `${k.sets.join(', ')} ${k.unit === 's' ? 's' : 'reps'}${k.met ? ' (meta ✓)' : ''}` })));
     return { ...head, done: true, rows, prs: done.prs || [], changes: done.changes || [], notes };
   }
   const slots = daySlots(dow, iso);
@@ -2751,6 +2932,7 @@ function daySummary(dow, iso = todayIso()) {
     const kg = bw ? (w > 0 ? `corpo +${fmtKg(w)} kg` : 'peso do corpo') : w ? `${fmtKg(w)} kg` : '1.ª vez';
     return { name: slot.name, target: `${slot.sets}×${slot.repMin}–${slot.repMax}${repUnit(slot.name) === 's' ? ' s' : ''}`, kg, rir: isHold(slot.name) ? 'por tempo' : `RIR ${rirText(slot.role, en.rirPlus || 0)}`, drop: !!en.drops };
   });
+  rows.unshift(...caliOfDay(dow).map((c) => { const l = caliLvl(c.key); return { name: `${c.title}: ${l.name}`, target: `${l.sets}×${l.target}${l.unit === 's' ? ' s' : ''}`, kg: 'peso do corpo', rir: `calistenia, nível ${caliLevel(c.key) + 1}`, drop: false }; }));
   return { ...head, done: false, rows };
 }
 function summaryText(sm) {
@@ -2980,6 +3162,43 @@ main.addEventListener('click', (ev) => {
     row.querySelectorAll('.rir-b').forEach((b) => b.classList.toggle('on', Number(b.dataset.v) === s.rir));
     save();
   }
+  if (a === 'cali-tick' || a === 'cali-timer') {
+    unlockAudio();
+    const { key, ctx } = el.dataset, iso2 = el.dataset.iso, j = Number(el.dataset.j);
+    const holder = caliHolder(ctx, iso2), st = caliState(holder, key), lvl = caliLvl(key, st.level), x = st.sets[j];
+    const done = (val) => {
+      x.done = true; if (x.v === '' || val !== undefined) x.v = String(val ?? lvl.target);
+      if (ctx === 'home') caliSaveHome(iso2);
+      save(); render();
+    };
+    if (a === 'cali-timer') {
+      startTimer(lvl.target, `${lvl.name} · série ${j + 1}`, { onDone: () => { done(x.v === '' ? lvl.target : undefined); startTimer(CALI_REST, 'Descanso calistenia'); } });
+      return;
+    }
+    if (x.done) { x.done = false; if (ctx === 'home') caliSaveHome(iso2); save(); render(); return; }
+    done();
+    if (st.sets.some((y) => !y.done)) startTimer(CALI_REST, 'Descanso calistenia');
+    else if (ctx === 'gym') startTimer(90, 'Próx. exercício');
+    return;
+  }
+  if (a === 'cali-level') {
+    const { key, ctx } = el.dataset, iso2 = el.dataset.iso, to = Number(el.dataset.to);
+    const err = caliSetLevel(key, to);
+    if (err) { toast(err); return; }
+    const holder = caliHolder(ctx, iso2);
+    if (holder.cali && holder.cali[key] && !holder.cali[key].sets.some((y) => y.done)) delete holder.cali[key];
+    else if (holder.cali && holder.cali[key]) { holder.cali[key] = { level: caliLevel(key), sets: [] }; if (ctx === 'home') caliSaveHome(iso2); }
+    save(); render();
+    toast(`${CALI_BY[key].title}: nível ${caliLevel(key) + 1} · ${caliLvl(key).name}`);
+    return;
+  }
+  if (a === 'wrist-tick') { const st = nightState(el.dataset.iso); st.wrist = !st.wrist; save(); render(); return; }
+  if (a === 'wrist-timer') {
+    unlockAudio();
+    const iso2 = el.dataset.iso;
+    startTimer(WRIST_WARMUP.secs, 'Pulsos', { onDone: () => { nightState(iso2).wrist = true; save(); if (ui.tab === 'noite') render(); } });
+    return;
+  }
   if (a === 'night-tick') {
     const st = nightLock(el.dataset.iso), i = Number(el.dataset.i);
     st.done[i] = !st.done[i]; st.skip[i] = false; save(); render();
@@ -3107,6 +3326,8 @@ main.addEventListener('click', (ev) => {
   if (a === 'prog-metric') { ui.progMetric = el.dataset.metric; render(); }
   if (a === 'delete-session') {
     if (!confirm('Apagar este treino do histórico?')) return;
+    const gone = db.sessions.find((s) => s.id === el.dataset.id);
+    for (const k of (gone && gone.cali) || []) caliRecord(k.key, gone.date, k.level, []); // sai também do registo da calistenia
     db.sessions = db.sessions.filter((s) => s.id !== el.dataset.id); save(); render(); toast('Treino apagado');
   }
 
@@ -3150,6 +3371,13 @@ main.addEventListener('input', (ev) => {
   const inp = ev.target;
   if (inp.dataset.note !== undefined) { db.notes[inp.dataset.note] = inp.value; save(); return; }
   if (inp.dataset.cardio) { getDraft(todayIso(), ui.dow).cardio.min = inp.value.trim(); save(); return; }
+  if (inp.dataset.caliV !== undefined) {
+    const row = inp.closest('.cali-set'), ctx = row.dataset.ctx, iso2 = row.dataset.iso;
+    const st = caliState(caliHolder(ctx, iso2), row.dataset.cali);
+    st.sets[Number(row.dataset.j)].v = inp.value.trim();
+    if (ctx === 'home') caliSaveHome(iso2);
+    save(); return;
+  }
   if (!inp.dataset.field) return;
   const row = inp.closest('.set');
   const entry = getDraft(todayIso(), ui.dow).entries.find((e) => e.slotId === row.dataset.slot);

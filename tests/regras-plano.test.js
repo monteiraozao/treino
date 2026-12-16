@@ -8,6 +8,9 @@
 //    exercício (≥3; 2 só em volume no fim), do ângulo do peito, dos braços
 //    completos (parciais só como 2.º; tríceps acima da cabeça + pushdown na
 //    semana), de não repetir exercícios na semana, nem tem excluídos.
+//    Calistenia antes do treino (L-sit ter/sex, dips na barra qua, pull-ups
+//    explosivos sex) conta no volume e no mínimo de séries do dia; tira o
+//    core da terça, o pushdown da quarta e a adução da sexta.
 // 2. Simula dados antigos (formato v2, plano com agachamento + peso morto na
 //    terça) e confirma que o plano atual é refeito ao abrir e que o histórico
 //    e os pesos ficam iguais.
@@ -67,6 +70,9 @@ function checkPlans(n) {
         else if (e.type === 'Composto' && e.sec.some((m) => ms.includes(m))) vol[g] += s.sets / 2;
       }
     }
+    // Calistenia (3 séries cada, verificador próprio): L-sit = core + ½ tríceps (ter, sex),
+    // dips na barra = peito + tríceps + ½ ombros (qua), pull-ups explosivos = costas + bíceps (sex)
+    for (const [g, c] of Object.entries({ Core: 6, Tríceps: 3 + 3, Peito: 3, Ombros: 1.5, Costas: 3, Bíceps: 3 })) vol[g] += c;
     for (const [g, n] of Object.entries(vol)) {
       volStats[g] ||= { min: 99, max: 0 }; volStats[g].min = Math.min(volStats[g].min, n); volStats[g].max = Math.max(volStats[g].max, n);
       const min = g === 'Glúteos' ? 0 : g === 'Gémeos' || g === 'Core' ? 6 : 10; // gémeos e core só nas pernas: 6; glúteos sem mínimo direto
@@ -79,7 +85,7 @@ function checkPlans(n) {
     if (dup.length) fails.push(`plano ${k + 1}: repetido na semana → ${[...new Set(dup)].join(', ')}`);
     // Tríceps na semana: ≥1 acima da cabeça (cabeça longa) + ≥1 de empurrar para baixo/básico
     if (!all.some((x) => /overhead.*triceps|triceps.*overhead/i.test(x))) fails.push(`plano ${k + 1}: sem tríceps acima da cabeça na semana`);
-    if (!all.some((x) => /^(Triceps Pushdown|Rope Triceps Pushdown|V-Bar Triceps Pushdown|Lying Triceps Extension|Dip Machine|Chest Dip)$/.test(x))) fails.push(`plano ${k + 1}: sem tríceps de empurrar para baixo/básico na semana`);
+    // (os dips na barra da calistenia de quarta fazem de tríceps de empurrar/básico)
     for (const dow of [1, 2, 3, 4, 5]) {
       const day = plan.days[dow], names = day.map((s) => s.name);
       const bad = (msg) => fails.push(`plano ${k + 1}, ${DIAS[dow]}: ${msg} → ${names.join(' | ')}`);
@@ -91,7 +97,9 @@ function checkPlans(n) {
       if (sq.filter(legHeavy).length > 1) bad('2 variações de agachamento');
       if (hi.filter(legHeavy).length > 1) bad('2 variações de peso morto');
       if (sq.length && hi.length) bad('agachamento e peso morto no mesmo dia');
-      if ((dow === 2 || dow === 5) && !day.some((s) => L[s.name].groups.includes('core_stab'))) bad('dia de pernas sem core de estabilidade');
+      if (dow === 5 && !day.some((s) => L[s.name].groups.includes('core_stab'))) bad('sexta sem core de estabilidade');
+      if (dow === 2 && day.some((s) => L[s.name].groups.includes('core_stab'))) bad('terça com core de estabilidade (o core é o L-sit)');
+      if (dow === 5 && day.some((s) => ['abductors', 'adductors'].includes(L[s.name].muscles[0]))) bad('sexta com abdução/adução (saiu para a calistenia)');
       // Core: sem prancha normal nem variantes avançadas logo de início; por tempo 15–40 s, por reps 8–12
       for (const c of day.filter((s) => L[s.name].groups.includes('core_stab'))) {
         coreSeen[c.name] = (coreSeen[c.name] || 0) + 1;
@@ -144,7 +152,8 @@ function checkPlans(n) {
       if (firstSmall >= 0 && lastPress > firstSmall) bad('tríceps/bíceps antes de um composto');
       // Séries por treino
       const total = day.reduce((t, s) => t + s.sets, 0);
-      if (total < 15 || total > 18) bad(`${total} séries (fora de 15–18)`);
+      const cali = { 2: 3, 3: 3, 5: 6 }[dow] || 0; // séries de calistenia antes do treino
+      if (total + cali < 15 || total > 18) bad(`${total} + ${cali} séries (fora de 15–18)`);
       // Equilíbrio dos dias de tronco
       const E = (s) => L[s.name];
       const pressComp = day.filter((s) => E(s).type === 'Composto' && (['supino', 'press ombros'].includes(trunkPattern(E(s))) || E(s).muscles[0] === 'triceps'));
@@ -154,7 +163,7 @@ function checkPlans(n) {
       const TRI_OH = /overhead.*triceps|triceps.*overhead/i, TRI_PD = /pushdown|lying triceps|skull/i;
       const sp = day.filter((s) => E(s).groups.includes('shoulder_press'));
       if (dow === 3) {
-        // Push novo: press de peito de força 4×5–8 → fly 3×10–15 → lateral 3–4×12–20 → tríceps acima da cabeça 3 + pushdown 3
+        // Push: press de peito de força 4×5–8 → fly 3×10–15 → lateral 3–4×12–20 → tríceps acima da cabeça 3 (o pushdown saiu: dips na barra antes)
         const e0 = E(day[0]);
         if (e0.muscles[0] !== 'chest' || e0.type !== 'Composto' || day[0].role !== 'forca' || day[0].sets !== 4 || day[0].repMin !== 5 || day[0].repMax !== 8) bad('Push: 1.º não é press de peito de força 4×5–8');
         if (pressComp.length !== 1) bad('Push: mais de 1 pressão composta');
@@ -163,7 +172,7 @@ function checkPlans(n) {
         if (fly.length !== 1 || fly[0].sets !== 3 || fly[0].repMin !== 10 || fly[0].repMax !== 15) bad('Push: fly de peito não é 3×10–15');
         const lat = day.filter((s) => E(s).groups.includes('lateral'));
         if (lat.length !== 1 || lat[0].sets < 3 || lat[0].sets > 4 || lat[0].repMin !== 12 || lat[0].repMax !== 20) bad('Push: lateral não é 3–4×12–20');
-        if (tri.length !== 2 || tri.some((s) => s.sets !== 3) || !tri.some((s) => TRI_OH.test(s.name)) || !tri.some((s) => TRI_PD.test(s.name) && !/reverse-grip/i.test(s.name))) bad('Push: tríceps não é 1 acima da cabeça + 1 pushdown, 3 séries cada');
+        if (tri.length !== 1 || tri[0].sets !== 3 || !TRI_OH.test(tri[0].name)) bad('Push: tríceps não é 1 acima da cabeça de 3 séries');
         if (bic.length) bad('bíceps no Push');
         pushShape[day.length] = (pushShape[day.length] || 0) + 1;
       }
@@ -254,7 +263,7 @@ function checkPlans(n) {
     console.log(`Exercícios excluídos ainda na biblioteca: ${r.libExcluded.length ? r.libExcluded.join(', ') : 'nenhum'}`);
     console.log('Principal de terça (leg curl pesado):', JSON.stringify(r.mains[2]));
     const ql = r.quadLight;
-    const qlOk = ql.light.length === 1 && /Bulgarian|Goblet/.test(ql.light[0]) && !ql.problems.length && ql.notFriday && ql.sets >= 15 && ql.sets <= 18 && ql.trigger && ql.noTrigger;
+    const qlOk = ql.light.length === 1 && /Bulgarian|Goblet/.test(ql.light[0]) && !ql.problems.length && ql.notFriday && ql.sets + 3 >= 15 && ql.sets <= 18 && ql.trigger && ql.noTrigger;
     console.log(`Terça com composto leve (só se faltar quadríceps): ${ql.names.join(' | ')} → ${qlOk ? 'certo' : 'ERRADO ' + JSON.stringify(ql)}`);
     if (!qlOk) ok = false;
     const dm = r.dropMin;
@@ -262,7 +271,7 @@ function checkPlans(n) {
     console.log(`Dropset possível? polia 2,5 kg: ${dm.cableLat ? 'sim' : 'não'} · polia 5 kg com mínimo 5 kg: ${dm.cableCurl ? 'sim' : 'não'} · halteres 2 kg: ${dm.lat ? 'sim' : 'não'} · barra: ${dm.barbell ? 'sim' : 'não'} · força: ${dm.forca ? 'sim' : 'não'} → ${dmOk ? 'certo' : 'ERRADO'}`);
     if (!dmOk) ok = false;
     console.log('Peito na semana (segunda→quarta):', JSON.stringify(r.weekAngles));
-    console.log(`Push com 5 exercícios: ${r.pushShape[5] || 0}/${N} · segunda com press de ombros (peito plano): ${r.monShoulder}`);
+    console.log(`Push com 4 exercícios (+ dips): ${r.pushShape[4] || 0}/${N} · segunda com press de ombros (peito plano): ${r.monShoulder}`);
     if (!r.monShoulder) { ok = false; console.log('  ✗ o press de ombros nunca aparece na segunda'); }
     console.log('Core nos dias de pernas:', JSON.stringify(r.coreSeen));
     console.log('Principal de sexta (agachamento):', JSON.stringify(r.mains[5]));
@@ -364,7 +373,7 @@ function checkPlans(n) {
         noShoulder: !p.days[3].some((s) => LIB[s.name].groups.includes('shoulder_press')), hist: db.sessions.length === nSes && !!lastPerformance('Smith Incline Bench Press'),
         w: db.exercises['Smith Incline Bench Press'].next };
     });
-    const fxOk = fx.rules === 11 && fx.valid && fx.noShoulder && fx.hist && fx.w === 52.5;
+    const fxOk = fx.rules === 12 && fx.valid && fx.noShoulder && fx.hist && fx.w === 52.5;
     console.log(`\nPlano em curso refeito (regras v${fx.rules}): quarta → ${fx.wed.join(' | ')}`);
     console.log(`  sem press de ombros: ${fx.noShoulder ? 'sim' : 'NÃO'} · plano válido: ${fx.valid ? 'sim' : 'NÃO'} · histórico e pesos iguais: ${fx.hist && fx.w === 52.5 ? 'sim' : 'NÃO'}`);
     if (!fxOk) { ok = false; console.log('  ✗', JSON.stringify(fx)); }
@@ -373,30 +382,31 @@ function checkPlans(n) {
     const c = await p2.evaluate(() => {
       const idx = planIndex(), plan = db.plans[idx], iso = todayIso();
       const out = {};
-      // Põe Prancha RKC na terça e Body Saw na sexta (vagas de core)
+      // Põe Prancha RKC na sexta (a vaga de core; na terça o core é o L-sit)
       const ci = (d) => plan.days[d].findIndex((s) => LIB[s.name].groups.includes('core_stab'));
       const setCore = (d, name) => { const s = plan.days[d][ci(d)]; s.name = name; [s.repMin, s.repMax] = slotRange(name, [8, 12]); };
-      setCore(2, 'Prancha RKC'); setCore(5, 'Ab Wheel (joelhos)');
+      for (const s of Object.values(plan.days).flat()) if (s.name === 'Prancha RKC') s.name = 'Dead Bug';
+      setCore(5, 'Prancha RKC');
       save();
-      const slot = plan.days[2][ci(2)];
+      const slot = plan.days[5][ci(5)];
       out.range = `${slot.repMin}-${slot.repMax}`;
       // Cartão: segundos, sem botões de RIR
-      const d = getDraft(iso, 2);
+      const d = getDraft(iso, 5);
       const entry = d.entries.find((e) => e.exercise === 'Prancha RKC');
       const html = exerciseCard(slot, entry);
       out.card = { unit: /<span>s<\/span>/.test(html), rir: /rir-b/.test(html), tag: /Por tempo/.test(html) };
       // Abaixo do máximo: sem sugestão de subir
       const run = (secs, w = '0') => {
-        const dd = getDraft(iso, 2);
+        const dd = getDraft(iso, 5);
         dd.entries.forEach((e) => e.sets.forEach((s) => { s.w = e.exercise === slot.name ? w : '10'; s.r = e.exercise === slot.name ? String(secs) : '10'; s.done = true; }));
-        finishWorkout(dd); delete db.drafts[draftKey(iso, 2)];
+        finishWorkout(dd); delete db.drafts[draftKey(iso, 5)];
         return db.exercises[slot.name].hint;
       };
       const h1 = run(30);
       out.mid = !h1 || h1.type !== 'up';
       const h2 = run(40);
       out.max = h2 && h2.next === 'Prancha com peso' && /40 s/.test(h2.text) && db.exercises['Prancha RKC'].outgrown === true;
-      out.cardBtn = /data-action="core-next"/.test(exerciseCard(slot, getDraft(iso, 2).entries.find((e) => e.exercise === slot.name)));
+      out.cardBtn = /data-action="core-next"/.test(exerciseCard(slot, getDraft(iso, 5).entries.find((e) => e.exercise === slot.name)));
       const r = coreNext('Prancha RKC');
       out.switched = r.ok && slot.name === 'Prancha com peso' && slot.repMin === 15 && slot.repMax === 40 && planIsValid(plan);
       // Prancha com peso no máximo → +2,5 kg
@@ -405,7 +415,7 @@ function checkPlans(n) {
       // Ab wheel de joelhos no máximo → de pé (que fica desbloqueada); a RKC já não volta
       db.exercises['Ab Wheel (joelhos)'] = { outgrown: true };
       const gen = Array.from({ length: 40 }, () => generatePlan(idx + 1));
-      const cores = gen.flatMap((p) => [2, 5].map((dd) => p.days[dd].find((s) => LIB[s.name].groups.includes('core_stab')).name));
+      const cores = gen.flatMap((p) => [5].map((dd) => p.days[dd].find((s) => LIB[s.name].groups.includes('core_stab')).name));
       out.noRkc = !cores.includes('Prancha RKC') && !cores.includes('Ab Wheel (joelhos)');
       out.standing = cores.includes('Ab Wheel (de pé)');
       out.cores = [...new Set(cores)];
