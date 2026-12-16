@@ -21,7 +21,7 @@ const APP = 'file://' + path.resolve(__dirname, '..', 'index.html');
 function checkPlans(n) {
   const L = Object.fromEntries(LIBRARY.map((e) => [e.name, e]));
   // Excluídos: elevações de glúteos, walking lunges, dobradiça com carga (dor na lombar), leg press
-  const EXCLUDED = /thrust|bridge|hip raise|glute kickback|cable kickback|walking lunge|deadlift|\brdl\b|stiff|good morning|leg press/i;
+  const EXCLUDED = /thrust|bridge|hip raise|glute kickback|cable kickback|walking lunge|deadlift|\brdl\b|stiff|good morning|leg press|standing (military|dumbbell|shoulder|barbell) press|push press|military press/i;
   // Variações do mesmo movimento (verificador próprio do teste)
   const FAM = [[/leg extension/i, 'ext'], [/lying leg curl/i, 'curl-d'], [/seated leg curl/i, 'curl-s'], [/standing leg curl/i, 'curl-p'],
     [/straight-arm/i, 'sa'], [/pulldown/i, 'pd'], [/pushdown/i, 'push'], [/overhead.*triceps|triceps.*overhead/i, 'oh'], [/hammer/i, 'ham'],
@@ -38,14 +38,22 @@ function checkPlans(n) {
 
   const pressCompOf = (s) => L[s.name].type === 'Composto' && trunkPattern(L[s.name]);
   const fails = [];
-  const coreSeen = {};
+  const coreSeen = {}, weekAngles = {};
   const mains = { 2: {}, 5: {} };
   let sample = null, sampleVol = null;
   const volStats = {};
   const upperRows = {}, pullRows = {};
   const angles = { 'inclinado→plano': 0, 'plano→inclinado': 0 };
   for (let k = 0; k < n; k++) {
-    const plan = generatePlan(1 + (k % 3)); // vários índices: varia o "plano anterior"
+    const plan = generatePlan(1 + (k % 3));
+    // Peito na semana: principal de segunda e de quarta com ângulos diferentes
+    const chestMain = (d) => plan.days[d].find((s) => L[s.name].type === 'Composto' && L[s.name].muscles[0] === 'chest');
+    const ang = (s) => (/incline|low-to-high/i.test(s.name) ? 'inclinado' : 'plano');
+    { const m = chestMain(1), w = chestMain(3);
+      if (m && w) { weekAngles[`${ang(m)}→${ang(w)}`] = (weekAngles[`${ang(m)}→${ang(w)}`] || 0) + 1; if (ang(m) === ang(w)) fails.push(`plano ${k + 1}: peito ${m.name} (seg) e ${w.name} (qua) com o mesmo ângulo`); }
+      else fails.push(`plano ${k + 1}: falta press de peito na segunda ou na quarta`); }
+    // Press de ombros: só sentado com encosto
+    for (const d of [1, 3]) for (const s of plan.days[d]) if (L[s.name].groups.includes('shoulder_press') && !/seated|arnold|smith overhead|lever shoulder|cable shoulder/i.test(s.name)) fails.push(`plano ${k + 1}: press de ombros não sentado (${s.name})`); // vários índices: varia o "plano anterior"
     if (!sample) sample = Object.fromEntries([1, 2, 3, 4, 5].map((d) => [d, plan.days[d].map((s) => `${s.name} ${s.sets}×`)]));
     // Volume semanal: 10–20 séries por grupo; secundários dos compostos = meia série
     const GROUPS = { Peito: ['chest'], Costas: ['lats', 'upperback', 'traps'], Ombros: ['shoulders', 'rear'], Bíceps: ['biceps'], Tríceps: ['triceps'],
@@ -212,7 +220,7 @@ function checkPlans(n) {
     notFriday: !fri.some((s) => qd.some((q) => q.name === s.name)), sets: qd.reduce((t, s) => t + s.sets, 0),
     trigger: needsQuadLight({ days: { 2: [], 5: [{ name: 'Lever Leg Extension', sets: 3 }] } }),
     noTrigger: !needsQuadLight({ days: { 2: [{ name: 'Single-Leg Leg Extension', sets: 3 }], 5: [{ name: 'Full Squat', sets: 4 }, { name: 'Lever Leg Extension', sets: 3 }] } }) };
-  return { fails, coreSeen, mains, libExcluded, sample, sampleVol, volStats, dropMin, angles, upperRows, pullRows, quadLight };
+  return { fails, coreSeen, weekAngles, mains, libExcluded, sample, sampleVol, volStats, dropMin, angles, upperRows, pullRows, quadLight };
 }
 
 (async () => {
@@ -237,6 +245,7 @@ function checkPlans(n) {
     const dmOk = !dm.cableCurl && !dm.cableLat && dm.lat && !dm.barbell && !dm.forca;
     console.log(`Dropset possível? polia 2,5 kg: ${dm.cableLat ? 'sim' : 'não'} · polia 5 kg com mínimo 5 kg: ${dm.cableCurl ? 'sim' : 'não'} · halteres 2 kg: ${dm.lat ? 'sim' : 'não'} · barra: ${dm.barbell ? 'sim' : 'não'} · força: ${dm.forca ? 'sim' : 'não'} → ${dmOk ? 'certo' : 'ERRADO'}`);
     if (!dmOk) ok = false;
+    console.log('Peito na semana (segunda→quarta):', JSON.stringify(r.weekAngles));
     console.log('Core nos dias de pernas:', JSON.stringify(r.coreSeen));
     console.log('Principal de sexta (agachamento):', JSON.stringify(r.mains[5]));
     const barRows = (o) => Object.entries(o).filter(([n]) => /barbell|t-bar|pendlay|yates/i.test(n)).reduce((t, [, c]) => t + c, 0);
@@ -320,6 +329,37 @@ function checkPlans(n) {
     const nd = t.noDrop, ndOk = nd.off && nd.stillOne && nd.never;
     console.log(`Sem dropset aqui: ${nd.name} → dropset passou para ${nd.moved || '(nenhum possível)'}; nunca mais com dropset em 30 planos: ${nd.never ? 'sim' : 'NÃO'}`);
     if (!swapOk || !painOk || !ndOk) ok = false;
+
+    // --- 3b. Plano em curso com quarta inclinada (igual à segunda) + Standing Military Press:
+    //         troca só esses (e o isolamento de peito se preciso), mantendo séries/reps e os outros dias
+    const fx = await p2.evaluate(() => {
+      const idx = planIndex();
+      const main = (p, d) => p.days[d].find((s) => LIB[s.name].type === 'Composto' && LIB[s.name].muscles[0] === 'chest');
+      let plan;
+      for (let k = 0; k < 300; k++) {
+        plan = generatePlan(idx);
+        if (/incline/i.test(main(plan, 1).name) && main(plan, 1).name !== 'Smith Incline Bench Press' && plan.days[3].some((s) => LIB[s.name].groups.includes('shoulder_press'))) break;
+      }
+      const wedMain = main(plan, 3), sp = plan.days[3].find((s) => LIB[s.name].groups.includes('shoulder_press'));
+      wedMain.name = 'Smith Incline Bench Press'; sp.name = 'Standing Military Press';
+      const wIso = plan.days[3].find((s) => isChestIso(LIB[s.name] || {}));
+      if (!planNames(plan).includes('Lever Pec Deck Fly')) wIso.name = 'Lever Pec Deck Fly';
+      Object.assign(plan, { n: idx + 1, rules: RULES_VERSION });
+      db.plans[idx] = plan; save();
+      const before = JSON.parse(JSON.stringify(plan.days));
+      db.sessions.push({ id: 'smp', date: addDays(todayIso(), -2), dow: 3, dayName: 'Push', plan: idx + 1, entries: [{ exercise: 'Smith Incline Bench Press', sets: [{ w: 50, r: 8 }] }], changes: [], prs: [] });
+      const p = getPlan(idx);
+      const byId = (d, id) => p.days[d].find((s) => s.id === id);
+      const nm = byId(3, wedMain.id), ns = byId(3, sp.id);
+      const others = [1, 2, 4, 5].every((d) => JSON.stringify(p.days[d]) === JSON.stringify(before[d]));
+      const wedChanged = p.days[3].filter((s) => before[3].find((b) => b.id === s.id).name !== s.name).map((s) => `${before[3].find((b) => b.id === s.id).name} → ${s.name}`);
+      return { mon: main(p, 1).name, iso: byId(3, wIso.id).name, press: nm.name, shoulder: ns.name, same: nm.sets === wedMain.sets && nm.repMin === wedMain.repMin && nm.repMax === wedMain.repMax && ns.sets === sp.sets && ns.repMin === sp.repMin,
+        valid: planIsValid(p), others, notRefreshed: !p.refreshedAt || p.refreshedAt === before.refreshedAt, wedChanged, hist: !!lastPerformance('Smith Incline Bench Press') };
+    });
+    const fxOk = !/incline/i.test(fx.press) && /seated|arnold|smith overhead|lever shoulder|cable shoulder/i.test(fx.shoulder) && fx.same && fx.valid && fx.others && fx.hist && fx.wedChanged.length <= 3 && /^(Incline Cable Fly|Low-to-High Cable Fly)$/.test(fx.iso);
+    console.log(`\nPlano em curso (segunda: ${fx.mon}): quarta → ${fx.wedChanged.join('; ')}`);
+    console.log(`  séries/reps iguais: ${fx.same ? 'sim' : 'NÃO'} · outros dias iguais: ${fx.others ? 'sim' : 'NÃO'} · plano válido: ${fx.valid ? 'sim' : 'NÃO'} · histórico: ${fx.hist ? 'sim' : 'NÃO'}`);
+    if (!fxOk) { ok = false; console.log('  ✗', JSON.stringify(fx)); }
 
     // --- 4. Core por níveis: segundos sem RIR, variante seguinte ao passar o máximo ---
     const c = await p2.evaluate(() => {

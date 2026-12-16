@@ -35,7 +35,6 @@ const LIBRARY = [
   {"name": "Dumbbell Seated Shoulder Press", "groups": ["shoulder_press"], "equip": "Halteres", "type": "Composto", "muscles": ["shoulders"], "sec": ["triceps"], "img": "Seated_Dumbbell_Press"},
   {"name": "Arnold Press", "groups": ["shoulder_press"], "equip": "Halteres", "type": "Composto", "muscles": ["shoulders"], "sec": ["triceps"], "img": "Arnold_Dumbbell_Press"},
   {"name": "Smith Overhead Press", "groups": ["shoulder_press"], "equip": "Smith", "type": "Composto", "muscles": ["shoulders"], "sec": ["triceps"], "img": "Smith_Machine_Overhead_Shoulder_Press"},
-  {"name": "Standing Military Press", "groups": ["shoulder_press"], "equip": "Barra", "type": "Composto", "muscles": ["shoulders"], "sec": ["triceps"], "img": "Standing_Military_Press"},
   {"name": "Seated Barbell Shoulder Press", "groups": ["shoulder_press"], "equip": "Barra", "type": "Composto", "muscles": ["shoulders"], "sec": ["triceps"], "img": "Seated_Barbell_Military_Press"},
   {"name": "Cable Shoulder Press", "groups": ["shoulder_press"], "equip": "Polia", "type": "Composto", "muscles": ["shoulders"], "sec": ["triceps"], "img": "Seated_Cable_Shoulder_Press"},
   {"name": "Lever Shoulder Press", "groups": ["shoulder_press"], "equip": "Máquina", "type": "Composto", "muscles": ["shoulders"], "sec": ["triceps"], "img": "Leverage_Shoulder_Press"},

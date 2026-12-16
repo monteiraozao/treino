@@ -20,7 +20,7 @@ const DAY_NAMES = { 1: 'Upper', 2: 'Lower', 3: 'Push', 4: 'Pull', 5: 'Legs', 6: 
 const WEEKEND = [6, 0]; // sábado e domingo: mobilidade em casa
 const WEEKS_PER_PLAN = 4;
 // Nunca: elevações de glúteos, walking lunges, dobradiça com carga (dor na lombar) e leg press
-const BANNED = /thrust|bridge|hip raise|glute kickback|walking lunge|afundos? a andar|deadlift|good morning|\bstiff|leg press/i;
+const BANNED = /thrust|bridge|hip raise|glute kickback|walking lunge|afundos? a andar|deadlift|good morning|\bstiff|leg press|standing (military|dumbbell|shoulder|barbell) press|push press|military press/i;
 const DATA_VERSION = 3; // v3: planos refeitos com as regras dos compostos pesados
 const IMG_BASE = 'https://raw.githubusercontent.com/yuhonas/free-exercise-db/main/exercises/';
 
@@ -142,6 +142,7 @@ const LIB = Object.fromEntries(LIBRARY.map((e) => [e.name, e]));
 const RETIRED = {
   'Reverse Hyperextension': { groups: ['lowerback'], muscles: ['lowerback'] },
   'Chest Supported T-Bar Row': { groups: ['row_heavy', 'row'], muscles: ['upperback'] },
+  'Standing Military Press': { groups: ['shoulder_press'], muscles: ['shoulders'], type: 'Composto' }, // de pé: lombar (2026-12-16)
   'Prancha': { groups: ['core_stab'], muscles: ['abs'], type: 'Isolamento' }, // ficou fácil (2026-12-15)
 };
 const imgUrl = (ex, frame = 0) => (ex && ex.img ? `${IMG_BASE}${ex.img}/${frame}.jpg` : '');
@@ -571,9 +572,15 @@ function setsArmsChestProblems(dow, slots) {
   return errs;
 }
 // Regras da semana: tríceps acima da cabeça + tríceps de empurrar para baixo/básico
+// Press principal de peito do dia: o 1.º composto de peito
+const mainChestOf = (slots) => (slots || []).find((s) => { const e = exOf(s); return e.type === 'Composto' && (e.muscles || [])[0] === 'chest'; });
 function weekRuleProblems(plan) {
   const all = [1, 2, 3, 4, 5].flatMap((d) => (plan.days[d] || []).map(exOf));
   const errs = [];
+  // Peito na semana: principal de segunda (Upper) e de quarta (Push) com ângulos diferentes
+  const mon = mainChestOf(plan.days[1]), wed = mainChestOf(plan.days[3]);
+  if (mon && wed && chestAngle(exOf(mon)) === chestAngle(exOf(wed)))
+    errs.push(`peito: ${mon.name} (segunda) e ${wed.name} (quarta) são os dois ${chestAngle(exOf(mon)) === 'inclinado' ? 'inclinados' : 'planos'}`);
   if (!all.some(isTriOverhead)) errs.push('falta tríceps acima da cabeça na semana (cabeça longa)');
   if (!all.some(isTriPushdown)) errs.push('falta tríceps de empurrar para baixo (pushdown, skull crusher ou dips) na semana');
   return errs;
@@ -980,6 +987,49 @@ function replaceSlot(idx, dow, i, opts = {}) {
   plan.days[dow] = sortDay(plan.days[dow]);
   return ex;
 }
+// Regras de 2026-12-16 aplicadas ao plano em curso SEM o refazer (séries, reps e pesos ficam):
+//  1. press de ombros de pé (lombar) → press sentado com encosto;
+//  2. principal de peito de quarta com o mesmo ângulo que o de segunda → o ângulo oposto
+//     (e o isolamento de peito de quarta, se ficar com o mesmo ângulo do novo principal).
+const SEATED_PRESS = ['Dumbbell Seated Shoulder Press', 'Seated Shoulder Press', 'Smith Overhead Press', 'Arnold Press', 'Lever Shoulder Press', 'Cable Shoulder Press', 'Seated Barbell Shoulder Press'];
+function fixChestShoulder(idx) {
+  const plan = db.plans[idx];
+  let changed = false;
+  for (const dow of [1, 2, 3, 4, 5]) for (const s of plan.days[dow] || []) {
+    const old = RETIRED[s.name];
+    if (LIB[s.name] || !old || !old.groups.includes('shoulder_press')) continue;
+    const used = new Set(planNames(plan));
+    const now = dayProblems(dow, plan.days[dow]).length; // pode haver outro problema (peito) que se resolve a seguir
+    const to = SEATED_PRESS.find((n) => LIB[n] && usable(LIB[n]) && !used.has(n) && dayProblems(dow, sortDay(plan.days[dow].map((x) => (x === s ? { ...x, name: n } : x)))).length < now);
+    if (to) { s.name = to; plan.days[dow] = sortDay(plan.days[dow]); changed = true; }
+  }
+  const mon = mainChestOf(plan.days[1]), wed = mainChestOf(plan.days[3]);
+  if (!mon || !wed || chestAngle(exOf(mon)) !== chestAngle(exOf(wed))) return changed;
+  const want = chestAngle(exOf(wed)) === 'inclinado' ? 'plano' : 'inclinado';
+  const used = new Set(planNames(plan));
+  const w = exOf(wed);
+  const ok = (e) => usable(e) && !used.has(e.name);
+  // Mesmo equipamento e mesmo grupo primeiro (Smith Incline → Smith Bench Press)
+  const presses = LIBRARY.filter((e) => ok(e) && e.type === 'Composto' && e.muscles[0] === 'chest' && chestAngle(e) === want && e.groups.some((g) => w.groups.includes(g)))
+    .sort((a, b) => (a.equip !== w.equip) - (b.equip !== w.equip) || /decline/i.test(a.name) - /decline/i.test(b.name));
+  const day = plan.days[3];
+  const iso = day.find((s) => isChestIso(exOf(s)));
+  // Isolamento novo: inclinado → de preferência polia inclinada ou de baixo para cima (pedido do utilizador)
+  const PREF_ISO = want === 'plano' ? ['Incline Cable Fly', 'Low-to-High Cable Fly'] : ['Cable Crossover', 'Lever Pec Deck Fly'];
+  const isoRank = (e) => { const i = PREF_ISO.indexOf(e.name); return i >= 0 ? i : 10 + (e.equip !== exOf(iso).equip); };
+  const isoOpts = iso ? [iso.name, ...LIBRARY.filter((e) => ok(e) && isChestIso(e) && e.groups.includes('chest_iso') && chestAngle(e) !== want)
+    .sort((a, b) => isoRank(a) - isoRank(b)).map((e) => e.name)] : [null];
+  for (const p of presses) for (const io of isoOpts) {
+    const nd = sortDay(day.map((s) => (s === wed ? { ...s, name: p.name } : iso && s === iso ? { ...s, name: io } : s)));
+    const test = { ...plan, days: { ...plan.days, 3: nd } };
+    if (dayProblems(3, nd).length || volumeProblems(test).length || weekRuleProblems(test).length) continue;
+    wed.name = p.name; if (iso) iso.name = io;
+    if (iso && iso.drop && !canDropset(iso.name, iso.role)) { delete iso.drop; if (!day.some((s) => s.drop)) addDropsets(plan, db.plans[idx - 1], [3]); }
+    plan.days[3] = sortDay(day);
+    return true;
+  }
+  return changed;
+}
 // Core: passa para a variante seguinte mais difícil, no plano atual (e nos já gerados a seguir).
 function coreNext(name) {
   const next = (LIB[name] || {}).next;
@@ -1044,6 +1094,7 @@ function getPlan(idx) {
     for (let i = first; i <= idx; i++) if (!db.plans[i]) db.plans[i] = generatePlan(i);
     save();
   }
+  if (idx >= planIndex() && fixChestShoulder(idx)) save(); // troca só o necessário (peito/ombros), sem refazer o plano
   if (idx >= planIndex() && (db.plans[idx].rules !== RULES_VERSION || !planIsValid(db.plans[idx]))) refreshPlanRules(idx);
   if (idx >= planIndex() && planNames(db.plans[idx]).some((n) => !usableName(n))) { swapUnavailable(idx); save(); }
   if (!db.plans[idx].warmup || (idx >= planIndex() && db.plans[idx].routinesV !== ROUTINES_VERSION)) { // planos antigos
