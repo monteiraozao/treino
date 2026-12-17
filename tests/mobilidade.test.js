@@ -14,7 +14,7 @@ const APP = 'file://' + path.resolve(__dirname, '..', 'index.html');
     page.on('pageerror', (e) => errors.push(e.message));
     await page.goto(APP);
     const r = await page.evaluate(() => {
-      const BAD_POSTURE = ['Abraço às costas', 'Postura da criança', 'Joelhos ao peito', 'Isquiotibiais sentado', 'Cat-cow', 'Thread the needle', 'Ombro com braço cruzado', 'Borboleta'];
+      const BAD_POSTURE = ['Abraço às costas', 'Postura da criança', 'Joelhos ao peito', 'Isquiotibiais sentado', 'Thread the needle', 'Ombro com braço cruzado', 'Borboleta'];
       const out = { pull: true, posture_ok: true, warm: true, stretch: true, night: true, fixed: true, changes: 0, sameAsYesterday: 0, posture: {}, postureN: {} };
       const want = {
         1: ['Deslocamentos de ombro com elástico', 'Rotação externa com elástico', 'Flexões escapulares na parede ou no banco'],
@@ -43,13 +43,13 @@ const APP = 'file://' + path.resolve(__dirname, '..', 'index.html');
       for (let d = 0; d < 30; d++) {
         const iso = addDays(base, d), list = nightRoutine(iso), prev = nightRoutine(addDays(iso, -1));
         const m = nightMins(list); out.mins.push(m);
-        if (list.length !== 11 || m < 15 || m > 22) out.night = false;
+        if (list.length !== 12 || m < 15 || m > 22) out.night = false;
         if (list.some((x) => BAD_POSTURE.includes(x.name))) { out.posture_ok = false; out.badP = list.filter((x) => BAD_POSTURE.includes(x.name)).map((x) => [x.name, x.cat, iso]); }
         const names = list.map((x) => x.name);
-        if (!['Open books', 'Rotação torácica com a mão na nuca', '90/90 de anca', 'Círculos de anca em quatro apoios'].every((n) => names.includes(n))) out.fixed = false;
+        if (!['Open books', 'Cat-cow', 'Rotação torácica com a mão na nuca', '90/90 de anca', 'Círculos de anca em quatro apoios'].every((n) => names.includes(n))) out.fixed = false;
         const cats = list.map((x) => x.cat).join();
         // (uma zona já toda feita no ginásio desse dia passa a 'outra', ver o teste mais abaixo)
-        if (!/^toracica,toracica,anca,anca,(posteriores|outra),(flexores|outra),(peito|outra),(dorsais|outra),postura,postura,postura$/.test(cats)) { out.fixed = false; out.badCats = [iso, cats]; }
+        if (!/^toracica,toracica,toracica,anca,anca,(posteriores|outra),(flexores|outra),(peito|outra),(dorsais|outra),postura,postura,postura$/.test(cats)) { out.fixed = false; out.badCats = [iso, cats]; }
         const post = list.filter((x) => x.cat === 'postura');
         out.postureN[post.length] = (out.postureN[post.length] || 0) + 1;
         if (d < 14) post.forEach((x) => { out.posture[x.name] = (out.posture[x.name] || 0) + 1; });
@@ -80,10 +80,10 @@ const APP = 'file://' + path.resolve(__dirname, '..', 'index.html');
       // Zona toda feita no ginásio → alternativa de outra zona
       const flex = new Set(NIGHT_ROUTINE.filter((x) => x.cat === 'flexores').map((x) => x.name));
       const alt = pickNight(dayNum(base), new Set(), flex);
-      out.other = alt[5].cat === 'outra' && !alt.some((x) => flex.has(x.name));
+      out.other = alt[6].cat === 'outra' && !alt.some((x) => flex.has(x.name));
       // Exemplo: peito na porta no ginásio → outro de peito/ombros à noite
       const door = pickNight(dayNum(base), new Set(), new Set(['Alongamento de peito na porta']));
-      out.door = door[6].cat === 'peito' && door[6].name !== 'Alongamento de peito na porta';
+      out.door = door[7].cat === 'peito' && door[7].name !== 'Alongamento de peito na porta';
       // Postura: band pull-aparts no aquecimento de Pull → à noite outros de postura
       const band = pickNight(dayNum(base), new Set(), new Set(['Band pull-aparts']));
       const all = Array.from({ length: 30 }, (_, k) => pickNight(dayNum(base) + k, new Set(), new Set(['Band pull-aparts'])));
@@ -94,7 +94,7 @@ const APP = 'file://' + path.resolve(__dirname, '..', 'index.html');
     check(r.posture_ok, `Postura curvada: nada que arredonde as costas ou afaste as omoplatas (ginásio e noite) ${r.badP ? JSON.stringify(r.badP) : ''}`);
     check(r.warm, 'Aquecimento: os 3 exercícios de pé de cada tipo de dia (Upper/Push, Pull, Lower/Legs)');
     check(r.stretch, `Alongamentos do fim: 2–4 min, só músculos trabalhados ${r.bad ? JSON.stringify(r.bad) : ''}`);
-    check(r.night, `Rotina da noite: 11 exercícios, 15–22 min (${Math.min(...r.mins)}–${Math.max(...r.mins)} min)`);
+    check(r.night, `Rotina da noite: 12 exercícios, 15–22 min (${Math.min(...r.mins)}–${Math.max(...r.mins)} min)`);
     check(r.fixed, `Rotina da noite: torácica e anca fixas + posteriores, flexores, peito/ombros, dorsais e 3 de postura ${r.badCats ? JSON.stringify(r.badCats) : ''}`);
     check(Object.keys(r.posture).length === 8, `Postura: os 8 exercícios rodam em 2 semanas ${JSON.stringify(r.posture)}`);
     check(!r.postureN[2] && r.postureN[3] === 30, `Postura: 3 por noite (${JSON.stringify(r.postureN)})`);

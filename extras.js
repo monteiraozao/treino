@@ -76,10 +76,11 @@ const STRETCHES = [
 
 // ROTINA DA NOITE (todos os dias, em casa, antes de dormir, sem limite de tempo:
 // ~18–20 min). Movimentos calmos e alongamentos estáticos de 30–45 s.
-// Postura curvada: nada que arredonde as costas ou afaste as omoplatas;
+// Postura curvada: nada que arredonde as costas ou afaste as omoplatas
+// (exceção: cat-cow, a pedido do Monteiro, porque acaba a arquear);
 // preferência por abrir o peito e esticar os dorsais.
-// Fixos todas as noites: torácica (open books, rotação torácica com a mão
-// na nuca) e anca (90/90, círculos de anca). Mais 1 de posteriores, 1 de
+// Fixos todas as noites: torácica (open books, cat-cow, rotação torácica com
+// a mão na nuca) e anca (90/90, círculos de anca). Mais 1 de posteriores, 1 de
 // flexores da anca, 1 de peito/ombros, 1 de dorsais e 3 de postura (costas
 // curvadas e ombros para a frente), que variam de dia para dia.
 // Nos dias de treino não repete o que já está no aquecimento ou nos
@@ -91,6 +92,7 @@ const NIGHT_ROUTINE = [
   // Torácica (fixos)
   { name: 'Open books', cat: 'toracica', fixed: true, secs: 105, side: true, dose: '8 por lado', desc: 'Deitado de lado, joelhos dobrados, braços juntos à frente. Abre o braço de cima até ao outro lado, seguindo a mão com os olhos; expira ao abrir.' },
   { name: 'Rotação torácica com a mão na nuca', cat: 'toracica', fixed: true, secs: 80, side: true, dose: '8 por lado', desc: 'De quatro apoios (ou sentado nos calcanhares), uma mão na nuca. Abre o cotovelo para o teto seguindo-o com os olhos, pausa 2 s e volta só até ao centro, sem arredondar as costas.' },
+  { name: 'Cat-cow', cat: 'toracica', fixed: true, secs: 75, dose: '10 lentos', desc: 'De quatro apoios, arredonda as costas a expirar e arqueia a inspirar, devagar, vértebra a vértebra. Acaba sempre na posição arqueada (peito para a frente, omoplatas juntas).' },
   // Anca (fixos)
   { name: '90/90 de anca', cat: 'anca', fixed: true, secs: 90, dose: '10 transições', desc: 'Sentado com as duas pernas dobradas a 90°. Roda os joelhos de um lado para o outro, peito alto; apoia as mãos atrás se precisares.' },
   { name: 'Círculos de anca em quatro apoios', cat: 'anca', fixed: true, secs: 75, side: true, dose: '5 + 5 por lado', desc: 'De quatro apoios, costas direitas, faz círculos grandes e lentos com o joelho (frente, lado, trás), 5 num sentido e 5 no outro, sem rodar o tronco.' },
