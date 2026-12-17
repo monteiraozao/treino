@@ -143,7 +143,7 @@ async function open(browser, day) {
     });
     check(/Pino contra a parede/.test(h.first) && /Rotina da noite/.test(h.second), `Sábado: pino antes da rotina da noite (${h.first} → ${h.second})`);
     check(/Aquecimento de pulsos/.test(h.txt) && /Prancha com pés na parede/.test(h.txt) && /3 × 20–30 s/.test(h.txt), 'Pino: 1 min de pulsos + nível 1 (prancha com pés na parede 3 × 20–30 s)');
-    check(h.mins >= 10 && h.mins <= 15, `Rotina da noite continua com ${h.mins} min`);
+    check(h.mins >= 15 && h.mins <= 22, `Rotina da noite continua com ${h.mins} min`);
     await page.click('#view-noite [data-action="wrist-tick"]');
     for (let j = 0; j < 3; j++) {
       await page.fill(`.cali-set[data-cali="hs"][data-j="${j}"] input`, '30');

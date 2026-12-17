@@ -154,6 +154,9 @@ const RETIRED = {
   'Chest Supported T-Bar Row': { groups: ['row_heavy', 'row'], muscles: ['upperback'] },
   'Standing Military Press': { groups: ['shoulder_press'], muscles: ['shoulders'], type: 'Composto' }, // de pé: lombar (2026-12-16)
   'Prancha': { groups: ['core_stab'], muscles: ['abs'], type: 'Isolamento' }, // ficou fácil (2026-12-15)
+  // Pullover com halter → pullover na polia (2026-12-17). Sem type de propósito: troca
+  // pelo da polia (mesmo grupo lat_iso) e não por uma puxada composta.
+  'Dumbbell Pullover': { groups: ['lat_iso'], muscles: ['lats'] },
 };
 const imgUrl = (ex, frame = 0) => (ex && ex.img ? `${IMG_BASE}${ex.img}/${frame}.jpg` : '');
 
@@ -875,27 +878,45 @@ const shuffle = (arr) => arr.map((v) => [Math.random(), v]).sort((a, b) => a[0] 
 const freshFirst = (arr, prev) => shuffle(arr).sort((a, b) => prev.has(a.name) - prev.has(b.name));
 // Aquecimento (3–4 min, de pé): os 3 exercícios do tipo do dia (WARMUP).
 // Alongamentos (3–4 min): só os músculos trabalhados (pickStretches).
-const ROUTINES_VERSION = 4; // sobe quando as regras do aquecimento/alongamentos mudam
-// Alongamentos do fim do treino (3–4 min): só os músculos trabalhados. Primeiro
-// os que cobrem mais séries dos músculos principais do dia ainda por alongar.
+const ROUTINES_VERSION = 5; // sobe quando as regras do aquecimento/alongamentos mudam
+// Alongamentos do fim do treino (3–4 min): só os músculos que trabalharam de
+// facto (o target do alongamento tem de estar todo nos músculos do dia).
+// Primeiro os que cobrem mais séries ainda por alongar; os que abrem o peito
+// ou esticam os dorsais (open) contam a dobrar no desempate (postura curvada).
+// Secundários que contam para alongar: antebraços só em exercícios de puxar/bíceps
+// (pega), glúteos só em exercícios de pernas.
+const SEC_STRETCH = { forearms: ['biceps', 'lats', 'upperback', 'rear'], glutes: ['quads', 'hamstrings'] };
 const stretchSecs = (x) => (x.side ? 2 : 1) * STRETCH_SECS;
 function pickStretches(slots, prevS = new Set()) {
-  const sets = {};
-  for (const sl of slots || []) for (const m of (LIB[sl.name] || { muscles: [] }).muscles) sets[m] = (sets[m] || 0) + (sl.sets || 3);
-  const pool = freshFirst(STRETCHES.filter((x) => x.muscles.some((m) => sets[m])), prevS);
+  const sets = {}; // séries por músculo: principais inteiras, secundários a metade
+  for (const sl of slots || []) {
+    const ex = LIB[sl.name] || { muscles: [], sec: [] }, n = sl.sets || 3;
+    for (const m of ex.muscles) sets[m] = (sets[m] || 0) + n;
+    for (const m of ex.sec || []) sets[m] = (sets[m] || 0) + n / 2;
+  }
+  // Qualifica: músculo principal de algum exercício do dia; dos secundários
+  // só antebraços (pega) e glúteos (agachamentos). Tríceps/peito/ombros como
+  // ajudantes de um puxar não contam (ex. no Pull nunca alonga tríceps).
+  const worked = new Set(dayMuscles(slots || []).prim);
+  for (const sl of slots || []) {
+    const ex = LIB[sl.name]; if (!ex) continue;
+    for (const m of ex.sec || []) if ((SEC_STRETCH[m] || []).includes(ex.muscles[0])) worked.add(m);
+  }
+  const pool = freshFirst(STRETCHES.filter((x) => x.target.every((m) => worked.has(m))), prevS);
   const chosen = [], covered = new Set();
   let secs = 0;
+  const score = (v, x) => v * (x.open ? 1.5 : 1);
   for (;;) {
-    const gain = (x) => x.muscles.filter((m) => sets[m] && !covered.has(m)).reduce((t, m) => t + sets[m], 0);
-    const best = pool.filter((x) => !chosen.includes(x) && gain(x) > 0 && secs + stretchSecs(x) <= STRETCH_MAX_SECS)
-      .sort((a, b) => gain(b) - gain(a))[0];
+    const gain = (x) => x.muscles.filter((m) => worked.has(m) && !covered.has(m)).reduce((t, m) => t + sets[m], 0);
+    const best = pool.filter((x) => !chosen.includes(x) && x.target.some((m) => !covered.has(m)) && gain(x) > 0 && secs + stretchSecs(x) <= STRETCH_MAX_SECS)
+      .sort((a, b) => score(gain(b), b) - score(gain(a), a))[0];
     if (!best) break;
     chosen.push(best); secs += stretchSecs(best); best.muscles.forEach((m) => covered.add(m));
   }
   // Se ainda não chega a 3 min, mais um alongamento para os músculos mais trabalhados
-  const load = (x) => x.muscles.reduce((t, m) => t + (sets[m] || 0), 0);
+  const load = (x) => x.target.reduce((t, m) => t + (sets[m] || 0), 0);
   while (secs < 180) {
-    const more = pool.filter((x) => !chosen.includes(x) && secs + stretchSecs(x) <= STRETCH_MAX_SECS).sort((a, b) => load(b) - load(a))[0];
+    const more = pool.filter((x) => !chosen.includes(x) && secs + stretchSecs(x) <= STRETCH_MAX_SECS).sort((a, b) => score(load(b), b) - score(load(a), a))[0];
     if (!more) break;
     chosen.push(more); secs += stretchSecs(more);
   }
@@ -2117,7 +2138,7 @@ function renderTreino() {
 }
 
 // =====================================================================
-// ROTINA DA NOITE (todos os dias, em casa, antes de dormir): 10–15 min.
+// ROTINA DA NOITE (todos os dias, em casa, antes de dormir): ~18–20 min, sem limite.
 // Torácica e anca fixas; flexores da anca, posteriores e peito/postura
 // mudam de noite para noite (sorteio com "semente" = data, sem guardar).
 // =====================================================================
@@ -2142,9 +2163,6 @@ function pickNight(day, avoid = new Set(), gym = new Set()) {
     while (got.length < lo && extra.length) got.push(extra.shift());
     return got;
   });
-  // Postura: 3 só quando o 3.º ainda cabe nos 15 min
-  const posture = out.filter((x) => x.cat === 'postura');
-  if (posture.length > NIGHT_POSTURE[0] && nightSecs(out) > NIGHT_MAX_SECS) out.splice(out.lastIndexOf(posture[posture.length - 1]), 1);
   return out;
 }
 // Nomes do aquecimento e dos alongamentos do ginásio num dia: os do treino
@@ -2184,7 +2202,7 @@ function nightCard(iso) {
   const done = list.filter((_, i) => st.done[i]).length;
   const skipped = list.filter((_, i) => !st.done[i] && skip[i]).length;
   const gym = gymRoutineNames(iso).size > 0;
-  const CAT = { toracica: 'Torácica', anca: 'Anca', flexores: 'Flexores da anca', posteriores: 'Posteriores', peito: 'Peito e ombros', postura: 'Postura', core: 'Core', outra: 'Outra zona' };
+  const CAT = { toracica: 'Torácica', anca: 'Anca', flexores: 'Flexores da anca', posteriores: 'Posteriores', peito: 'Peito e ombros', dorsais: 'Dorsais', postura: 'Postura', core: 'Core', outra: 'Outra zona' };
   const items = list.map((x, i) => {
     const sk = !st.done[i] && skip[i];
     const btn = sk ? '' : `<button class="btn btn-sm play" data-action="night-timer" data-iso="${iso}" data-i="${i}" data-secs="${x.secs}" data-side="${x.side ? 1 : 0}">▶ ${fmtSec(x.secs)}</button>`;
@@ -2197,7 +2215,7 @@ function nightCard(iso) {
   const end = done === list.length ? ' · 🌸 rotina completa, bom descanso!' : done + skipped === list.length ? ' · rotina terminada, bom descanso!' : '';
   return `<div class="card routine-card night-card">
       <div class="row"><h2 style="margin:0">🌙 Rotina da noite</h2><span class="spacer"></span><span class="tag">~${nightMins(list)} min · em casa</span></div>
-      <p class="small muted" style="margin:4px 0 6px">Todos os dias, antes de dormir, separada do treino. Torácica e anca todas as noites; posteriores, flexores da anca, peito/ombros e 2–3 de postura (costas e ombros) variam de dia para dia${gym ? ', sem repetir o aquecimento nem os alongamentos do ginásio de hoje' : ''}. Movimentos calmos, alongamentos de 30–45 s, nada intenso.</p>
+      <p class="small muted" style="margin:4px 0 6px">Todos os dias, antes de dormir, separada do treino. Torácica e anca todas as noites; posteriores, flexores da anca, peito/ombros, dorsais e 3 de postura (costas e ombros) variam de dia para dia, sem nada que arredonde as costas${gym ? ', sem repetir o aquecimento nem os alongamentos do ginásio de hoje' : ''}. Movimentos calmos, alongamentos de 30–45 s, nada intenso.</p>
       <p class="small"><b>${done}/${list.length}</b> feitos${skipped ? ` · ${skipped} ${skipped === 1 ? 'saltado' : 'saltados'}` : ''}${end}</p>
       ${items}
     </div>`;

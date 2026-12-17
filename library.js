@@ -3,6 +3,7 @@
 // NUNCA incluir hip thrust / glute bridge nem walking lunges (o gerador também os bloqueia).
 // Sem dobradiça da anca com carga (peso morto, RDL, stiff, good morning): dor na lombar com o RDL.
 // Sem leg press (pedido à parte). As remadas com barra (bent-over, Pendlay, Yates, T-bar) estão permitidas.
+// Sem Dumbbell Pullover: pullover só na polia (Straight-Arm Pulldown), pedido de 2026-12-17.
 // Sem máquinas especiais pouco comuns: reverse hyperextension, GHD (glute ham raise),
 // belt squat, sled/trenó, pendulum squat, T-bar com apoio de peito…
 // (se um plano antigo ainda tiver um destes, é trocado sozinho — ver RETIRED no app.js).
@@ -71,7 +72,6 @@ const LIBRARY = [
   {"name": "Dumbbell Incline Row", "groups": ["row", "row_hyp"], "equip": "Halteres", "type": "Composto", "muscles": ["upperback"], "sec": ["biceps", "forearms", "lats", "shoulders"], "img": "Dumbbell_Incline_Row"},
   {"name": "Straight-Arm Pulldown", "groups": ["lat_iso"], "equip": "Polia", "type": "Isolamento", "muscles": ["lats"], "sec": [], "img": "Straight-Arm_Pulldown", "words": "puxar"},
   {"name": "Rope Straight-Arm Pulldown", "groups": ["lat_iso"], "equip": "Polia", "type": "Isolamento", "muscles": ["lats"], "sec": [], "img": "Rope_Straight-Arm_Pulldown", "words": "puxar"},
-  {"name": "Dumbbell Pullover", "groups": ["lat_iso"], "equip": "Halteres", "type": "Composto", "muscles": ["lats"], "sec": ["chest", "triceps"], "img": "Straight-Arm_Dumbbell_Pullover", "tempo": "estica"},
   {"name": "Barbell Curl", "groups": ["biceps"], "equip": "Barra", "type": "Isolamento", "muscles": ["biceps"], "sec": ["forearms"], "img": "Barbell_Curl"},
   {"name": "EZ-Bar Curl", "groups": ["biceps"], "equip": "Barra", "type": "Isolamento", "muscles": ["biceps"], "sec": [], "img": "EZ-Bar_Curl"},
   {"name": "Dumbbell Incline Biceps Curl", "groups": ["biceps"], "equip": "Halteres", "type": "Isolamento", "muscles": ["biceps"], "sec": [], "img": "Incline_Dumbbell_Curl", "tempo": "estica"},
