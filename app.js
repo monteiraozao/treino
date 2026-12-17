@@ -101,15 +101,16 @@ const TEMPLATES = {
     T('volume', ['lateral'], 4, [12, 20]),
     T('volume', ['tri_overhead'], 3, [10, 15]),
   ],
-  4: [ // Pull — 18 séries. Máx. 2 puxadas/remadas compostas; deltoide posterior; máx. 2 de bíceps
+  4: [ // Pull — 16 séries + muscle-up a puxar (3, calistenia antes do treino) = 19.
+       // Máx. 2 puxadas/remadas compostas; deltoide posterior; 1 bíceps (o 2.º
+       // bíceps, hammer/variante, saiu: os pull-ups explosivos já cansam costas e bíceps).
     T('forca', ['vpull_heavy'], 4, [5, 8]),
     T('hiper', ['row'], 3, [8, 12]),
     T('hiper', ['lat_iso'], 3, [10, 15]),
     T('volume', ['rear_delt'], 3, [12, 15]),
     T('volume', ['biceps'], 3, [10, 12]),
-    T('volume', ['biceps2'], 2, [12, 15]),
   ],
-  5: [ // Legs (agachamento) — 16 séries + L-sit e pull-ups explosivos (6, calistenia).
+  5: [ // Legs (agachamento) — 16 séries + L-sit (3, calistenia antes do treino).
        // Principal: variante de agachamento (sem leg press). A adução saiu para
        // a calistenia caber no mesmo tempo.
     T('forca', ['squat_heavy'], 4, [5, 8]),
@@ -408,7 +409,7 @@ const planNames = (plan) => (plan ? Object.values(plan.days).flat().map((s) => s
 //     movimento pesado 2 vezes (ex. 2 supinos pesados).
 // Se o plano gerado falhar, é gerado de novo.
 // ---------------------------------------------------------------------
-const RULES_VERSION = 12; // sobe quando as regras mudam: o plano atual é refeito
+const RULES_VERSION = 13; // sobe quando as regras mudam: o plano atual é refeito
 const LEG_PATTERNS = ['squat', 'hinge'];
 const PATTERN_PT = { squat: 'agachamento', hinge: 'peso morto', hpress: 'supino', vpress: 'press de ombros', row: 'remada', vpull: 'puxada' };
 const DAY_PATTERN = { 2: 'ham', 5: 'squat' }; // principal obrigatório: terça leg curl/pull-through, sexta agachamento
@@ -942,9 +943,19 @@ function addRoutines(plan, prev, dows = [1, 2, 3, 4, 5]) {
 // ---------------------------------------------------------------------
 const DROP_EQUIP = ['Máquina', 'Polia', 'Halteres'];
 const DROP_PCT = 0.25;
+// Variantes complementares/parciais: nunca dropset (hammer, reverse curl, kickback,
+// concentration, zottman, reverse-grip pushdown, 2.º bíceps) nem unilaterais leves.
+const DROP_VARIANT = /single-|one-arm|one-leg|unilateral/i;
+const isDropVariant = (ex) => isPartialArm(ex) || (ex.groups || []).includes('biceps2') || DROP_VARIANT.test(ex.name);
+// Músculos principais de cada dia: o dropset vai para um exercício destes
+const DROP_MAIN = { 1: ['chest', 'lats', 'upperback', 'biceps', 'triceps'], 2: ['hamstrings', 'quads'], 3: ['chest', 'triceps', 'shoulders'], 4: ['lats', 'upperback', 'rear', 'biceps'], 5: ['quads', 'hamstrings'] };
 function canDropset(name, role, allowCore = false) {
   const ex = LIB[name];
-  if (!ex || role === 'forca' || !DROP_EQUIP.includes(ex.equip)) return false; // nunca barra/Smith nem força
+  if (!ex || !DROP_EQUIP.includes(ex.equip)) return false; // nunca barra/Smith nem peso corporal
+  if (isDropVariant(ex)) return false;
+  // Força: só isolamentos em máquina/polia (leg curl pesado) e puxadas na polia (lat pulldown);
+  // nunca compostos pesados (agachamento, press de peito, remadas pesadas)
+  if (role === 'forca' && !(ex.equip !== 'Halteres' && (ex.type === 'Isolamento' || movePattern(ex) === 'vpull'))) return false;
   if ((db.noDrop || []).includes(name)) return false; // "Sem dropset aqui"
   if (!dropPossible(name)) return false;              // -25% ficava abaixo do peso mínimo
   if (ex.muscles.includes('lowerback')) return false; // lombar: nunca até à falha
@@ -956,10 +967,31 @@ function canDropset(name, role, allowCore = false) {
   if (ex.type === 'Isolamento') return true;
   return ex.equip !== 'Halteres'; // compostos só em máquina/polia (ex. leg press, puxada)
 }
-// Pontuação: volume+isolamento primeiro, depois hipertrofia+isolamento, depois máquinas compostas
-function dropScore(slot) {
+// Pontuação: músculo principal do dia, depois máquina/polia, depois isolamento (não o papel "volume")
+const dropMain = (slot, dow) => (DROP_MAIN[dow] || []).includes((LIB[slot.name] || {}).muscles?.[0]);
+// Os preferidos de cada tipo de dia (pedido do utilizador, 2026-12-17)
+const DROP_PRIO = {
+  pull: /pulldown(?!.*straight)|seated row|lever.*row|rear delt|preacher curl|^cable curl|overhead cable curl/i,
+  push: /pec deck|fly|crossover|pushdown|lateral raise/i,
+  legs: /leg extension|leg curl/i,
+};
+const DROP_PRIO_OF = { 1: ['pull', 'push'], 2: ['legs'], 3: ['push'], 4: ['pull'], 5: ['legs'] };
+const dropPrio = (slot, dow) => (DROP_PRIO_OF[dow] || []).some((k) => DROP_PRIO[k].test(slot.name) && !/straight-arm/i.test(slot.name));
+function dropScore(slot, dow) {
   const ex = LIB[slot.name];
-  return (slot.role === 'volume' ? 2 : 0) + (ex.type === 'Isolamento' ? 2 : 0) + Math.random() * 1.5;
+  return (dropMain(slot, dow) ? 4 : 0) + (dropPrio(slot, dow) ? 2 : 0) + (ex.equip !== 'Halteres' ? 2 : 0) + (ex.type === 'Isolamento' ? 1 : 0) + Math.random() * 1.5;
+}
+// Candidatos do dia: só o 1.º exercício de bíceps/tríceps (o principal); de preferência músculo principal
+function dropCands(slots, dow, allowCore = false) {
+  const seenArm = new Set();
+  const ok = slots.filter((s) => {
+    const ex = LIB[s.name] || {}, m = (ex.muscles || [])[0];
+    const firstArm = !isArm(ex) || !seenArm.has(m);
+    if (isArm(ex)) seenArm.add(m);
+    return firstArm && canDropset(s.name, s.role, allowCore);
+  });
+  const main = ok.filter((s) => dropMain(s, dow));
+  return main.length ? main : ok;
 }
 function addDropsets(plan, prev, dows = [1, 2, 3, 4, 5]) {
   for (const dow of dows) {
@@ -967,10 +999,10 @@ function addDropsets(plan, prev, dows = [1, 2, 3, 4, 5]) {
     slots.forEach((s) => { delete s.drop; });
     // Músculos que já tiveram dropset neste dia no plano anterior ficam para o fim (rodar)
     const prevMuscles = new Set(((prev && prev.days[dow]) || []).filter((s) => s.drop).map((s) => (LIB[s.name] || {}).muscles?.[0]));
-    let ok = slots.filter((s) => canDropset(s.name, s.role));
-    if (!ok.length) ok = slots.filter((s) => canDropset(s.name, s.role, true)); // último recurso: abdominal em máquina/polia
+    let ok = dropCands(slots, dow);
+    if (!ok.length) ok = dropCands(slots, dow, true); // último recurso: abdominal em máquina/polia
     const cands = ok
-      .map((s) => ({ s, score: dropScore(s) - (prevMuscles.has(LIB[s.name].muscles[0]) ? 1.5 : 0) }))
+      .map((s) => ({ s, score: dropScore(s, dow) - (prevMuscles.has(LIB[s.name].muscles[0]) ? 1.5 : 0) }))
       .sort((a, b) => b.score - a.score);
     const n = cands.length >= 2 && Math.random() < 0.5 ? 2 : Math.min(1, cands.length);
     const muscles = new Set();
@@ -1008,8 +1040,8 @@ function dropPossible(name, w = knownWeight(name)) {
 function moveDrop(plan, dow, prev) {
   const slots = plan.days[dow];
   if (slots.some((s) => s.drop)) return;
-  const cands = slots.filter((s) => canDropset(s.name, s.role)).sort((a, b) => dropScore(b) - dropScore(a));
-  const alt = cands.length ? cands : slots.filter((s) => canDropset(s.name, s.role, true));
+  const cands = dropCands(slots, dow).sort((a, b) => dropScore(b, dow) - dropScore(a, dow));
+  const alt = cands.length ? cands : dropCands(slots, dow, true);
   if (alt.length) alt[0].drop = true;
 }
 function disableDrop(name) {
@@ -1195,6 +1227,7 @@ function getPlan(idx) {
     for (let i = first; i <= idx; i++) if (!db.plans[i]) db.plans[i] = generatePlan(i);
     save();
   }
+  if (idx >= planIndex() && db.plans[idx].rules === 12) migrateRules12(idx);
   if (idx >= planIndex() && (db.plans[idx].rules !== RULES_VERSION || !planIsValid(db.plans[idx]))) refreshPlanRules(idx);
   if (idx >= planIndex() && planNames(db.plans[idx]).some((n) => !usableName(n))) { swapUnavailable(idx); save(); }
   if (!db.plans[idx].warmup || (idx >= planIndex() && db.plans[idx].routinesV !== ROUTINES_VERSION)) { // planos antigos
@@ -1204,6 +1237,19 @@ function getPlan(idx) {
   }
   if (!db.plans[idx].dropsets) { addDropsets(db.plans[idx], db.plans[idx - 1]); save(); } // planos de antes dos dropsets
   return db.plans[idx];
+}
+// Regras 12 → 13 (2026-12-17): o muscle-up a puxar passou para a quinta. Sem refazer o
+// plano todo: tira o 2.º bíceps (variante) da quinta e escolhe de novo os dropsets
+// (pelo músculo principal do dia). Se assim não ficar válido, refaz como de costume.
+function migrateRules12(idx) {
+  const plan = db.plans[idx];
+  const bic = (plan.days[4] || []).filter((s) => isBiceps(exOf(s)));
+  if (bic.length > 1) plan.days[4] = plan.days[4].filter((s) => s !== bic[bic.length - 1]);
+  addDropsets(plan, db.plans[idx - 1]);
+  if (!planIsValid(plan)) return; // refreshPlanRules trata disto
+  plan.rules = RULES_VERSION;
+  for (const k of Object.keys(db.drafts)) if (db.drafts[k].dow === 4 && !draftStarted(db.drafts[k])) delete db.drafts[k];
+  save();
 }
 // Regras novas (ou plano inválido): refaz o plano atual/futuro. Só fica igual
 // um dia válido com um treino já começado (para não estragar o treino em curso).
@@ -1291,7 +1337,9 @@ function contextSuggestion(name, prior, cali = 0) {
   const st = db.exercises[name] || {};
   const last = lastPerformance(name);
   const base = num(st.next) ?? (last ? Math.max(...last.sets.map((x) => x.w || 0)) : null);
-  const ref = st.ctx ? st.ctx.prior : (last && last.prior !== undefined ? last.prior : null);
+  let ref = st.ctx ? st.ctx.prior : (last && last.prior !== undefined ? last.prior : null);
+  // Sem contexto guardado mas com calistenia antes hoje: conta como se da última vez não houvesse
+  if ((ref === null || ref === undefined) && cali > 0 && last) ref = prior - cali;
   const out = { w: base, base, prior, ref, note: null, adj: 0 };
   if (!base || ref === null || ref === undefined) return out;
   const diff = prior - ref;
@@ -1558,6 +1606,7 @@ function sessionDeclines(i) {
     }
     if (!prev || !prev.sets.length || !e.sets.length) continue;
     if (e.prior !== undefined && prev.prior !== undefined && e.prior - prev.prior >= CTX_GAP) continue; // fadiga do contexto
+    if (e.cali && !prev.cali) continue; // calistenia antes, nos mesmos músculos
     const tgt = ROLES[e.role] || ROLES.hiper;
     const p0 = bestE1(prev.sets), p1 = bestE1(e.sets);
     const reps = (l) => l.reduce((t, x) => t + x.r, 0);
@@ -1765,6 +1814,7 @@ function finishWorkout(draft) {
     // Os drops ficam no histórico mas não contam para a progressão nem para os recordes
     entries.push({ slotId: e.slotId, exercise: e.exercise, role: slot.role, repMin: slot.repMin, repMax: slot.repMax, planned: e.sets.length, sets,
       pos: i + 1, prior: priorSets(names, i, (j) => doneSets[j]) + caliPrior(draft.dow, e.exercise, caliSetsDone),
+      ...(caliPrior(draft.dow, e.exercise, caliSetsDone) ? { cali: caliPrior(draft.dow, e.exercise, caliSetsDone) } : {}),
       ...(warm.length ? { warm } : {}), ...(drops.length ? { drops } : {}) });
   });
   const cali = caliDone.filter((x) => x.vals.length).map(({ c, st, vals, lvl }) => {
@@ -1796,7 +1846,9 @@ function finishWorkout(draft) {
     const failedLow = e.sets.some((s) => s.r < e.repMin && s.rir === 0); // falha real abaixo do alvo
     // Fadiga do contexto: hoje veio depois de mais trabalho dos mesmos músculos do que da última vez
     const refPrior = st.ctx ? st.ctx.prior : null;
-    const fatigued = refPrior !== null && e.prior - refPrior >= CTX_GAP;
+    // Calistenia feita antes hoje, nos mesmos músculos: menos reps também se explicam por ela
+    const caliTired = (e.cali || 0) > 0;
+    const fatigued = (refPrior !== null && e.prior - refPrior >= CTX_GAP) || caliTired;
     const mus = (MUSCLE_PT[((LIB[e.exercise] || {}).muscles || [])[0]] || '').toLowerCase();
     const bwEx = isBodyweight(e.exercise);
     const lib = LIB[e.exercise] || {};
@@ -1854,7 +1906,9 @@ function finishWorkout(draft) {
     } else if ((failedLow || anyBelow) && fatigued) {
       // Descida explicada pela fadiga do contexto: não conta como falha, não baixa 10%
       st.next = w;
-      st.hint = { type: 'warn', text: `Ficaste abaixo de ${e.repMin} ${u}, mas hoje vinhas com mais trabalho de ${mus} antes (${fmtKg(e.prior)} séries; da última vez ${fmtKg(refPrior)}). É fadiga do contexto: não conta como falha.` };
+      st.hint = { type: 'warn', text: caliTired && !(refPrior !== null && e.prior - refPrior >= CTX_GAP)
+        ? `Ficaste abaixo de ${e.repMin} ${u}, mas hoje fizeste calistenia antes que cansa ${mus} (${fmtKg(e.cali)} séries). É fadiga da calistenia: não conta como falha.`
+        : `Ficaste abaixo de ${e.repMin} ${u}, mas hoje vinhas com mais trabalho de ${mus} antes (${fmtKg(e.prior)} séries; da última vez ${fmtKg(refPrior ?? 0)}). É fadiga do contexto: não conta como falha.` };
     } else if (failedLow) {
       st.next = w;
       st.hint = { type: 'warn', text: `Chegaste à falha (RIR 0) abaixo de ${e.repMin} reps. Mantém ${fmtKg(w)} kg e tenta ganhar repetições.` };

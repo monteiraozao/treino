@@ -175,7 +175,7 @@ const CALI = [
     ],
   },
   {
-    key: 'mu_pull', title: 'Muscle-up · puxar', gym: true, days: [5], muscles: ['lats', 'biceps'], sec: ['upperback'], where: 'Barra de elevações',
+    key: 'mu_pull', title: 'Muscle-up · puxar', gym: true, days: [4], muscles: ['lats', 'biceps'], sec: ['upperback'], where: 'Barra de elevações',
     levels: [
       { name: 'Pull-ups explosivos até ao peito', sets: 3, target: 5, unit: 'reps', desc: 'Pega à largura dos ombros. Puxa o mais rápido que conseguires até o peito tocar (ou quase) na barra. Desce controlado.' },
       { name: 'Pull-ups explosivos até à barriga', sets: 3, target: 5, unit: 'reps', desc: 'Ainda mais alto e mais rápido: leva a barra até à barriga, inclinando o corpo para trás e empurrando a barra em direção às ancas.' },

@@ -9,8 +9,9 @@
 //    completos (parciais só como 2.º; tríceps acima da cabeça + pushdown na
 //    semana), de não repetir exercícios na semana, nem tem excluídos.
 //    Calistenia antes do treino (L-sit ter/sex, dips na barra qua, pull-ups
-//    explosivos sex) conta no volume e no mínimo de séries do dia; tira o
-//    core da terça, o pushdown da quarta e a adução da sexta.
+//    explosivos qui) conta no volume e no mínimo de séries do dia; tira o
+//    core da terça, o pushdown da quarta, o 2.º bíceps da quinta e a adução da sexta.
+//    Dropsets pelo músculo principal do dia, nunca em variantes nem compostos pesados.
 // 2. Simula dados antigos (formato v2, plano com agachamento + peso morto na
 //    terça) e confirma que o plano atual é refeito ao abrir e que o histórico
 //    e os pesos ficam iguais.
@@ -47,6 +48,8 @@ function checkPlans(n) {
   let sample = null, sampleVol = null;
   const volStats = {};
   const upperRows = {}, pullRows = {};
+  const dropStats = { 1: {}, 2: {}, 3: {}, 4: {}, 5: {} };
+  let dropMachine = 0, dropTotal = 0;
   const angles = { 'inclinado→plano': 0, 'plano→inclinado': 0 };
   for (let k = 0; k < n; k++) {
     const plan = generatePlan(1 + (k % 3));
@@ -71,7 +74,7 @@ function checkPlans(n) {
       }
     }
     // Calistenia (3 séries cada, verificador próprio): L-sit = core + ½ tríceps (ter, sex),
-    // dips na barra = peito + tríceps + ½ ombros (qua), pull-ups explosivos = costas + bíceps (sex)
+    // dips na barra = peito + tríceps + ½ ombros (qua), pull-ups explosivos = costas + bíceps (qui)
     for (const [g, c] of Object.entries({ Core: 6, Tríceps: 3 + 3, Peito: 3, Ombros: 1.5, Costas: 3, Bíceps: 3 })) vol[g] += c;
     for (const [g, n] of Object.entries(vol)) {
       volStats[g] ||= { min: 99, max: 0 }; volStats[g].min = Math.min(volStats[g].min, n); volStats[g].max = Math.max(volStats[g].max, n);
@@ -134,7 +137,8 @@ function checkPlans(n) {
       // Dropsets: só máquina/polia/halteres, nunca força nem barra/Smith, peso −25% acima do mínimo
       for (const s of day.filter((x) => x.drop)) {
         const e = L[s.name];
-        if (!['Máquina', 'Polia', 'Halteres'].includes(e.equip) || s.role === 'forca') bad(`dropset proibido em ${s.name}`);
+        // força só em leg curl de máquina (isolamento) ou puxada na polia; nunca barra/Smith
+        if (!['Máquina', 'Polia', 'Halteres'].includes(e.equip) || (s.role === 'forca' && !(e.equip !== 'Halteres' && (e.type === 'Isolamento' || /pulldown|High Row/i.test(s.name))))) bad(`dropset proibido em ${s.name}`);
       }
       if (dow === 5 && names.some((x) => /leg press/i.test(x))) bad('leg press na sexta');
       if (dow === 5) { if (!SQUAT.has(names[0])) bad('principal de sexta não é agachamento'); if (hi.length) bad('peso morto na sexta'); mains[5][names[0]] = (mains[5][names[0]] || 0) + 1; }
@@ -152,7 +156,7 @@ function checkPlans(n) {
       if (firstSmall >= 0 && lastPress > firstSmall) bad('tríceps/bíceps antes de um composto');
       // Séries por treino
       const total = day.reduce((t, s) => t + s.sets, 0);
-      const cali = { 2: 3, 3: 3, 5: 6 }[dow] || 0; // séries de calistenia antes do treino
+      const cali = { 2: 3, 3: 3, 4: 3, 5: 3 }[dow] || 0; // séries de calistenia antes do treino
       if (total + cali < 15 || total > 18) bad(`${total} + ${cali} séries (fora de 15–18)`);
       // Equilíbrio dos dias de tronco
       const E = (s) => L[s.name];
@@ -179,6 +183,21 @@ function checkPlans(n) {
       if (dow === 1 && sp.length) {
         monShoulder++;
         if (sp.length > 1 || /incline/i.test(names[0]) || day[3] !== sp[0]) bad('Upper: press de ombros sem press de peito plano ou fora do lugar');
+      }
+      if (dow === 4 && bic.length !== 1) bad('Pull: devia ter 1 bíceps (o 2.º saiu para os pull-ups explosivos)');
+      // Dropsets: músculo principal do dia, nunca variantes/unilaterais nem compostos pesados
+      const MAIN = { 1: ['chest', 'lats', 'upperback', 'biceps', 'triceps'], 2: ['hamstrings', 'quads'], 3: ['chest', 'triceps', 'shoulders'], 4: ['lats', 'upperback', 'rear', 'biceps'], 5: ['quads', 'hamstrings'] }[dow];
+      const VAR = /hammer|reverse.*curl|kickback|concentration|zottman|reverse-grip|single-|one-arm|one-leg/i;
+      const drops = day.filter((s) => s.drop);
+      if (!drops.length || drops.length > 2) bad(`${drops.length} dropsets`);
+      for (const s of drops) {
+        const e = E(s);
+        if (VAR.test(s.name)) bad(`dropset numa variante (${s.name})`);
+        if (!MAIN.includes(e.muscles[0])) bad(`dropset fora do músculo principal (${s.name})`);
+        if (e.type === 'Composto' && s.role === 'forca' && !/pulldown/i.test(s.name) && !/High Row/.test(s.name)) bad(`dropset em composto pesado (${s.name})`);
+        dropStats[dow][s.name] = (dropStats[dow][s.name] || 0) + 1;
+        if (e.equip !== 'Halteres') dropMachine++;
+        dropTotal++;
       }
       if (dow === 1 || dow === 4) {
         if (tri.length > 2 || (tri.length === 2 && tri.some((s) => s.sets > 2)) || (tri.length === 1 && tri[0].sets > 3)) bad('tríceps a mais');
@@ -236,7 +255,8 @@ function checkPlans(n) {
   db.exercises['Lateral Raise'] = { next: 2 };     // halteres 2 kg −25% = 1,5 → 2 kg? passos de 1: 1 kg ≥ 1: possível
   db.minW = { 'Cable Curl': 5 };                    // mínimo editado para 5 kg → impossível
   const dropMin = { cableCurl: canDropset('Cable Curl', 'volume'), cableLat: canDropset('Cable Lateral Raise', 'volume'), lat: canDropset('Lateral Raise', 'volume'),
-    barbell: canDropset('Barbell Curl', 'volume'), forca: canDropset('Lever Lying Leg Curl', 'forca') };
+    barbell: canDropset('Barbell Curl', 'volume'), forca: canDropset('Lever Lying Leg Curl', 'forca'), squat: canDropset('Hack Squat', 'forca'),
+    hammer: canDropset('Cable Rope Hammer Curl', 'volume'), oneArm: canDropset('One-Arm Cable Triceps Extension', 'volume'), pulldown: canDropset('Cable Wide-Grip Lat Pulldown', 'forca') };
   db.minW = {}; db.exercises = {};
   // Terça com composto leve (só quando falta volume de quadríceps)
   const qd = generateDay(2, new Set(), new Set(), new Set(), new Set(), TUE_QUAD_LIGHT);
@@ -245,7 +265,7 @@ function checkPlans(n) {
     notFriday: !fri.some((s) => qd.some((q) => q.name === s.name)), sets: qd.reduce((t, s) => t + s.sets, 0),
     trigger: needsQuadLight({ days: { 2: [], 5: [{ name: 'Lever Leg Extension', sets: 3 }] } }),
     noTrigger: !needsQuadLight({ days: { 2: [{ name: 'Single-Leg Leg Extension', sets: 3 }], 5: [{ name: 'Full Squat', sets: 4 }, { name: 'Lever Leg Extension', sets: 3 }] } }) };
-  return { fails, coreSeen, weekAngles, pushShape, monShoulder, mains, libExcluded, sample, sampleVol, volStats, dropMin, angles, upperRows, pullRows, quadLight };
+  return { dropStats, dropMachine, dropTotal, fails, coreSeen, weekAngles, pushShape, monShoulder, mains, libExcluded, sample, sampleVol, volStats, dropMin, angles, upperRows, pullRows, quadLight };
 }
 
 (async () => {
@@ -267,9 +287,12 @@ function checkPlans(n) {
     console.log(`Terça com composto leve (só se faltar quadríceps): ${ql.names.join(' | ')} → ${qlOk ? 'certo' : 'ERRADO ' + JSON.stringify(ql)}`);
     if (!qlOk) ok = false;
     const dm = r.dropMin;
-    const dmOk = !dm.cableCurl && !dm.cableLat && dm.lat && !dm.barbell && !dm.forca;
-    console.log(`Dropset possível? polia 2,5 kg: ${dm.cableLat ? 'sim' : 'não'} · polia 5 kg com mínimo 5 kg: ${dm.cableCurl ? 'sim' : 'não'} · halteres 2 kg: ${dm.lat ? 'sim' : 'não'} · barra: ${dm.barbell ? 'sim' : 'não'} · força: ${dm.forca ? 'sim' : 'não'} → ${dmOk ? 'certo' : 'ERRADO'}`);
+    const dmOk = !dm.cableCurl && !dm.cableLat && dm.lat && !dm.barbell && dm.forca && !dm.squat && !dm.hammer && !dm.oneArm && dm.pulldown;
+    console.log(`Dropset possível? polia 2,5 kg: ${dm.cableLat ? 'sim' : 'não'} · polia 5 kg com mínimo 5 kg: ${dm.cableCurl ? 'sim' : 'não'} · halteres 2 kg: ${dm.lat ? 'sim' : 'não'} · barra: ${dm.barbell ? 'sim' : 'não'} · leg curl pesado: ${dm.forca ? 'sim' : 'não'} · lat pulldown: ${dm.pulldown ? 'sim' : 'não'} · hack squat: ${dm.squat ? 'sim' : 'não'} · hammer: ${dm.hammer ? 'sim' : 'não'} · unilateral: ${dm.oneArm ? 'sim' : 'não'} → ${dmOk ? 'certo' : 'ERRADO'}`);
     if (!dmOk) ok = false;
+    console.log(`Dropsets em máquina/polia: ${r.dropMachine}/${r.dropTotal}`);
+    if (r.dropMachine / r.dropTotal < 0.8) { ok = false; console.log('  ✗ poucos dropsets em máquina/polia'); }
+    for (const d of [2, 3, 4]) console.log(`  ${['', '', 'Ter', 'Qua', 'Qui'][d]}: ${Object.entries(r.dropStats[d]).sort((a, b) => b[1] - a[1]).slice(0, 6).map(([n, c]) => `${n} ${c}`).join(' · ')}`);
     console.log('Peito na semana (segunda→quarta):', JSON.stringify(r.weekAngles));
     console.log(`Push com 4 exercícios (+ dips): ${r.pushShape[4] || 0}/${N} · segunda com press de ombros (peito plano): ${r.monShoulder}`);
     if (!r.monShoulder) { ok = false; console.log('  ✗ o press de ombros nunca aparece na segunda'); }
@@ -373,7 +396,7 @@ function checkPlans(n) {
         noShoulder: !p.days[3].some((s) => LIB[s.name].groups.includes('shoulder_press')), hist: db.sessions.length === nSes && !!lastPerformance('Smith Incline Bench Press'),
         w: db.exercises['Smith Incline Bench Press'].next };
     });
-    const fxOk = fx.rules === 12 && fx.valid && fx.noShoulder && fx.hist && fx.w === 52.5;
+    const fxOk = fx.rules === 13 && fx.valid && fx.noShoulder && fx.hist && fx.w === 52.5;
     console.log(`\nPlano em curso refeito (regras v${fx.rules}): quarta → ${fx.wed.join(' | ')}`);
     console.log(`  sem press de ombros: ${fx.noShoulder ? 'sim' : 'NÃO'} · plano válido: ${fx.valid ? 'sim' : 'NÃO'} · histórico e pesos iguais: ${fx.hist && fx.w === 52.5 ? 'sim' : 'NÃO'}`);
     if (!fxOk) { ok = false; console.log('  ✗', JSON.stringify(fx)); }

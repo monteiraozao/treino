@@ -40,15 +40,18 @@ async function open(browser, day) {
       const tue = { order: order.slice(0, 3).join(','), rows: document.querySelectorAll('.cali-card .cali-set').length, txt: document.querySelector('.cali-card').textContent };
       ui.dow = 1; render();
       const mon = !!document.querySelector('.cali-card');
-      return { days, diff, tue, mon, sets: [2, 3, 5].map((d) => plan.days[d].reduce((t, s) => t + s.sets, 0) + caliSetsOf(d)) };
+      const vol = Object.entries(withCali).filter(([g, n]) => n > 20 || n < ({ Glúteos: 0, Gémeos: 6, Core: 6 }[g] ?? 10));
+      return { days, diff, tue, mon, vol, bic4: plan.days[4].filter((s) => isBiceps(exOf(s))).length, sets: [2, 3, 4, 5].map((d) => plan.days[d].reduce((t, s) => t + s.sets, 0) + caliSetsOf(d)) };
     });
-    check(a.days[2].join() === 'lsit' && a.days[3].join() === 'mu_push' && a.days[5].join() === 'lsit,mu_pull' && !a.days[1].length && !a.days[4].length,
-      `L-sit ter/sex, muscle-up a empurrar qua, a puxar sex (${JSON.stringify(a.days)})`);
+    check(a.days[2].join() === 'lsit' && a.days[3].join() === 'mu_push' && a.days[4].join() === 'mu_pull' && a.days[5].join() === 'lsit' && !a.days[1].length,
+      `L-sit ter/sex, muscle-up a empurrar qua, a puxar qui (${JSON.stringify(a.days)})`);
     check(a.tue.order === 'aquec,cali,ex', `Terça: calistenia logo depois do aquecimento, antes do treino (${a.tue.order})`);
     check(a.tue.rows === 3 && /Suporte de braços esticados/.test(a.tue.txt) && /3 × 20 s/.test(a.tue.txt) && /Meta para subir/.test(a.tue.txt), 'Terça: L-sit nível 1, suporte de braços esticados 3 × 20 s, com meta para subir');
     check(!a.mon, 'Segunda: sem calistenia');
     check(a.diff.Core === 6 && a.diff.Peito === 3 && a.diff.Tríceps === 6 && a.diff.Costas === 3 && a.diff.Bíceps === 3, `Volume semanal conta a calistenia ${JSON.stringify(a.diff)}`);
-    check(a.sets.every((n) => n >= 15 && n <= 22), `Séries com calistenia (ter/qua/sex): ${a.sets.join(' / ')}`);
+    check(a.sets.every((n) => n >= 15 && n <= 21), `Séries com calistenia (ter/qua/qui/sex): ${a.sets.join(' / ')}`);
+    check(!a.vol.length, `Volume semanal com calistenia dentro dos 10–20 por músculo ${JSON.stringify(a.vol)}`);
+    check(a.bic4 === 1, 'Quinta: 1 só exercício de bíceps (o 2.º saiu para a calistenia)');
 
     // ---------------- 2. Registo e subir de nível (2 sessões seguidas) ----------------
     await page.evaluate(() => { ui.dow = 2; render(); });
@@ -131,6 +134,43 @@ async function open(browser, day) {
     check(/Muscle-up · empurrar: Dips na barra direita: 3×8/.test(sm), 'Resumo do dia inclui a calistenia');
     await page.evaluate(() => { db.drafts = {}; ui.dow = 3; render(); });
     await (await page.$('.cali-card')).screenshot({ path: path.resolve(__dirname, 'calistenia.png') });
+    check(!page.errors.length, `Sem erros na página ${page.errors.join(' | ')}`);
+
+    // ---------------- 4b. Quinta: pull-ups explosivos antes da puxada, remada e bíceps ----------------
+    page = await open(browser, '2026-12-17'); pages.push(page); // quinta: Pull
+    const q = await page.evaluate(() => {
+      const plan = getPlan(planIndex()), slots = plan.days[4];
+      // Histórico antigo SEM contexto guardado (como os treinos antes da calistenia)
+      db.sessions = [{ id: 'q', date: '2026-12-10', dow: 4, dayName: 'Pull', plan: 1, entries: slots.map((s) => ({ exercise: s.name, role: s.role, sets: [{ w: 50, r: s.repMax, rir: 2 }] })), changes: [], prs: [] }];
+      db.exercises = Object.fromEntries(slots.map((s) => [s.name, { next: 50, below: 0 }]));
+      db.drafts = {}; save(); ui.dow = 4; render();
+      const d = getDraft(todayIso(), 4);
+      const first = d.entries[0], bi = d.entries[slots.findIndex((s) => isBiceps(exOf(s)))], rear = d.entries[slots.findIndex((s) => isRearDelt(exOf(s)))];
+      const out = { order: [...document.querySelectorAll('#view-treino > .card, #view-treino > article')].map((c) => (c.classList.contains('cali-card') ? 'cali' : c.classList.contains('ex') ? 'ex' : /Aquecimento/.test(c.textContent) ? 'aquec' : '')).filter(Boolean).slice(0, 3).join(),
+        first: first.sets[0].w, firstName: slots[0].name, note: first.ctxNote, bi: bi.sets[0].w, rear: rear.sets[0].w };
+      d.cali.mu_pull.sets.forEach((x) => { x.v = '5'; x.done = true; });
+      d.entries.forEach((e, i) => e.sets.forEach((x) => { x.w = '47,5'; x.r = String(slots[i].repMin - 1); x.rir = 1; x.done = true; }));
+      const ses = finishWorkout(d);
+      const st = db.exercises[slots[0].name], stb = db.exercises[bi.exercise];
+      out.hint = st.hint && st.hint.text; out.below = st.below; out.next = st.next; out.biBelow = stb.below;
+      out.cali = ses.entries[0].cali;
+      return out;
+    });
+    check(q.order === 'aquec,cali,ex', `Quinta: pull-ups explosivos logo depois do aquecimento (${q.order})`);
+    check(q.first === '47,5' && /da calistenia/.test(q.note || ''), `1.º composto (${q.firstName}) 5% abaixo mesmo sem contexto antigo: ${q.first} kg («${q.note}»)`);
+    check(q.bi !== '50', `Bíceps também mais leve depois dos pull-ups explosivos (${q.bi} kg)`);
+    check(q.rear === '50', `Deltoide posterior (não é cansado pelos pull-ups): mantém ${q.rear} kg`);
+    check(q.cali === 3 && q.below === 0 && q.biBelow === 0 && q.next === 47.5 && /fadiga da calistenia/.test(q.hint || ''), `Menos reps depois da calistenia não conta como falha: «${q.hint}»`);
+    // Plano em curso com as regras antigas (2 bíceps na quinta): só tira o 2.º, o resto fica igual
+    const mg = await page.evaluate(() => {
+      const idx = planIndex(), plan = db.plans[idx];
+      plan.days[4].push({ id: uid(), name: 'Hammer Curl', role: 'volume', sets: 2, repMin: 12, repMax: 15, drop: true });
+      plan.rules = 12; db.drafts = {}; save();
+      const before = [1, 2, 3, 5].map((d) => plan.days[d].map((s) => s.name).join()).join('|');
+      const p = getPlan(idx);
+      return { rules: p.rules, same: before === [1, 2, 3, 5].map((d) => p.days[d].map((s) => s.name).join()).join('|'), hammer: p.days[4].some((s) => s.name === 'Hammer Curl'), valid: planIsValid(p), drops: p.days[4].filter((s) => s.drop).map((s) => s.name) };
+    });
+    check(mg.rules === 13 && mg.same && !mg.hammer && mg.valid, `Plano em curso: só sai o 2.º bíceps da quinta, o resto fica (dropsets na quinta: ${mg.drops.join(', ')})`);
     check(!page.errors.length, `Sem erros na página ${page.errors.join(' | ')}`);
 
     // ---------------- 5. Fim de semana: pino contra a parede no separador Noite ----------------
