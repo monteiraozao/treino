@@ -1,8 +1,9 @@
 // =====================================================================
 // Aquecimento, alongamentos e rotina da noite.
 // Pensado para postura (costas curvadas) e pouca mobilidade/flexibilidade.
-// Só exercícios conhecidos, sem pesos: no máximo um elástico, um rolo de
-// espuma ou a barra de elevações.
+// Só exercícios conhecidos, sem pesos: no máximo um elástico, material de
+// casa (toalha de banho enrolada, 2 bolas de ténis com fita-cola) ou a barra
+// de elevações. Sem rolo de espuma.
 // =====================================================================
 
 // AQUECIMENTO NO GINÁSIO (3–4 min, tudo de pé, sem deitar no chão).
@@ -109,17 +110,17 @@ const NIGHT_ROUTINE = [
   { name: 'Alongamento de peito na porta', cat: 'peito', secs: 80, side: true, dose: '40 s por lado', desc: 'Antebraço na ombreira, cotovelo à altura do ombro, roda o corpo para o lado oposto. Omoplata para trás e para baixo.' },
   { name: 'Peito deitado com braço em T', cat: 'peito', secs: 80, side: true, dose: '40 s por lado', desc: 'Deitado de barriga para baixo, um braço aberto em T; roda o corpo devagar para o outro lado.' },
   { name: 'Ombros com mãos atrás das costas', cat: 'peito', secs: 45, dose: '45 s', desc: 'Entrelaça as mãos atrás das costas (ou segura um elástico) e afasta-as do corpo, peito aberto e ombros para baixo.' },
-  { name: 'Peito deitado no rolo', cat: 'peito', secs: 90, dose: '90 s', desc: 'Deitado de costas sobre um rolo de espuma (ou toalha enrolada) ao longo da coluna, cabeça apoiada. Braços abertos em T, palmas para cima; deixa os ombros cair para o chão e respira fundo.' },
+  { name: 'Peito deitado na toalha enrolada', cat: 'peito', same: ['Peito deitado no rolo'], secs: 90, dose: '90 s', desc: 'Enrola bem uma toalha de banho (ou um tapete de yoga) e deita-te de costas em cima dela, ao longo da coluna, da lombar à cabeça (cabeça apoiada na toalha, joelhos dobrados). Braços abertos em T, palmas para cima; deixa os ombros cair para o chão e respira fundo.' },
   // Dorsais (1 por noite): peito a descer, costas direitas
   { name: 'Dorsal ajoelhado na cama ou cadeira', cat: 'dorsais', same: ['Dorsal no banco com o peito a descer'], secs: 45, dose: '45 s', desc: 'Ajoelhado, mãos (ou cotovelos) na beira da cama ou numa cadeira. Leva a anca para trás e deixa o peito descer entre os braços com as costas direitas.' },
   { name: 'Dorsal na ombreira da porta', cat: 'dorsais', same: ['Dorsal agarrado a uma coluna'], secs: 80, side: true, dose: '40 s por lado', desc: 'Agarra a ombreira com uma mão à altura do peito. Leva a anca para trás e para fora, braço esticado e peito virado para o chão, até sentir o lado das costas.' },
   { name: 'Dorsal deitado com braços acima', cat: 'dorsais', secs: 60, dose: '60 s', desc: 'Deitado de costas, joelhos dobrados e lombar no chão. Estica os braços por cima da cabeça até ao chão (ou até onde der, sem a lombar levantar) e respira fundo.' },
   // Postura (3 por noite, a rodar): costas curvadas e ombros para a frente.
-  // Sem pesos: no máximo elástico ou rolo de espuma.
+  // Sem pesos: no máximo elástico, toalha enrolada ou bolas de ténis.
   { name: 'Chin tucks', cat: 'postura', secs: 60, dose: '10 × 3 s', desc: 'Deitado de costas (ou de pé encostado à parede), leva o queixo para trás como para fazer «papada», sem baixar a cabeça. Pausa 3 s e solta.' },
   { name: 'Wall angels', cat: 'postura', same: ['Wall slides'], secs: 60, dose: '10', desc: 'Costas, cabeça e ancas encostadas à parede, braços em «W» com os cotovelos e as costas das mãos na parede. Sobe os braços em «Y» e volta, sem descolar a lombar.' },
   { name: 'Y-T-W deitado', cat: 'postura', secs: 90, dose: '8 de cada', desc: 'Deitado de barriga para baixo, testa numa toalha, polegares para cima. Levanta os braços em Y, depois em T, depois em W (cotovelos dobrados), apertando as omoplatas; pausa 1 s em cima.' },
-  { name: 'Extensões torácicas no rolo', cat: 'postura', secs: 60, dose: '10', desc: 'Rolo de espuma (ou toalha enrolada) atravessado nas costas, abaixo das omoplatas, mãos na nuca. Inclina para trás devagar sobre o rolo e volta; sobe o rolo um pouco a meio.' },
+  { name: 'Extensões torácicas com bolas de ténis', cat: 'postura', same: ['Extensões torácicas no rolo'], secs: 60, dose: '10', desc: 'Prende 2 bolas de ténis lado a lado com fita-cola (tipo amendoim). Deitado de costas, joelhos dobrados, põe-nas atravessadas abaixo das omoplatas, uma de cada lado da coluna; mãos na nuca. Inclina para trás devagar sobre as bolas e volta; a meio, sobe as bolas um pouco. Sem bolas: toalha enrolada atravessada.' },
   { name: 'Esfinge', cat: 'postura', secs: 90, dose: '3 × 20 s', desc: 'Deitado de barriga para baixo, apoiado nos antebraços com os cotovelos debaixo dos ombros. Empurra o chão, leva o peito para a frente e para cima e os ombros para longe das orelhas. 20 s, descansa 10 s, 3 vezes.' },
   { name: 'Band pull-aparts', cat: 'postura', secs: 45, dose: '15', desc: 'De pé, elástico à frente do peito com os braços esticados. Afasta as mãos juntando as omoplatas, ombros para baixo; volta devagar.' },
   { name: 'Prone cobra', cat: 'postura', secs: 90, dose: '3 × 20 s', desc: 'Deitado de barriga para baixo, braços ao lado do corpo, palmas para baixo. Levanta o peito e as mãos do chão, roda os polegares para fora e junta as omoplatas; olha para o chão. 20 s, descansa 10 s, 3 vezes.' },

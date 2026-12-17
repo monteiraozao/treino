@@ -2239,7 +2239,7 @@ function gymRoutineNames(iso) {
 function nightRoutine(iso) {
   const st = (db.night || {})[iso];
   if (st && st.names && st.names.length) { // já começada: a lista fica fixa
-    const list = st.names.map((n) => NIGHT_ROUTINE.find((x) => x.name === n));
+    const list = st.names.map((n) => NIGHT_ROUTINE.find((x) => nightNames(x).includes(n))); // aceita nomes antigos (same)
     if (list.every(Boolean)) return list;
   }
   const day = dayNum(iso), y = addDays(iso, -1);
