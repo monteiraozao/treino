@@ -99,7 +99,7 @@ const APP = 'file://' + path.resolve(__dirname, '..', 'index.html');
     check(r.stretch, `Alongamentos do fim: 2–4 min, só músculos trabalhados ${r.bad ? JSON.stringify(r.bad) : ''}`);
     check(r.night, `Rotina da noite: 12 exercícios, 15–22 min (${Math.min(...r.mins)}–${Math.max(...r.mins)} min)`);
     check(r.fixed, `Rotina da noite: torácica e anca fixas + posteriores, flexores, peito/ombros, dorsais e 3 de postura ${r.badCats ? JSON.stringify(r.badCats) : ''}`);
-    check(Object.keys(r.posture).length === 8, `Postura: os 8 exercícios rodam em 2 semanas ${JSON.stringify(r.posture)}`);
+    check(Object.keys(r.posture).length === 9, `Postura: os 9 exercícios rodam em 2 semanas ${JSON.stringify(r.posture)}`);
     check(!r.postureN[2] && r.postureN[3] === 30, `Postura: 3 por noite (${JSON.stringify(r.postureN)})`);
     check(r.sameAsYesterday === 0 && r.changes === 29, 'Rotina da noite muda de dia para dia');
     check(r.migrated, 'Plano em curso passa para o aquecimento e alongamentos novos');
