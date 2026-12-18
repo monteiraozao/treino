@@ -85,7 +85,7 @@ const TEMPLATES = {
   2: [ // Lower (foco nos posteriores, sem carga na lombar) — 15 séries + L-sit (3).
        // Principal de força: leg curl pesado (deitado ou sentado); depois um leg
        // curl de outro tipo, leg extension, gémeos e 45° hyperextension.
-       // O core deste dia é o L-sit (calistenia, antes do treino): sem core_stab.
+       // O core deste dia é o L-sit (calistenia, no FIM do treino): sem core_stab.
     T('forca', ['ham_main'], 4, [6, 10]),
     T('hiper', ['legcurl'], 3, [10, 12]),    // leg curl de tipo diferente (sentado/deitado/de pé)
     T('hiper', ['quad_iso'], 3, [10, 15]),   // leg extension
@@ -110,14 +110,15 @@ const TEMPLATES = {
     T('volume', ['rear_delt'], 3, [12, 15]),
     T('volume', ['biceps'], 3, [10, 12]),
   ],
-  5: [ // Legs (agachamento) — 16 séries + L-sit (3, calistenia antes do treino).
+  5: [ // Legs (agachamento) — 14 séries + L-sit (3, calistenia no FIM do treino) = 17.
        // Principal: variante de agachamento (sem leg press). A adução saiu para
-       // a calistenia caber no mesmo tempo.
+       // a calistenia caber no mesmo tempo. O core deste dia é o L-sit, no fim
+       // (2026-12-18): não cansa o core e os flexores da anca antes do agachamento,
+       // e substitui o exercício de core (sem core_stab).
     T('forca', ['squat_heavy'], 4, [5, 8]),
     T('hiper', ['quad_iso'], 3, [8, 12]),
     T('volume', ['legcurl'], 3, [12, 15]),   // posteriores leves
     T('volume', ['calves'], 4, [12, 15]),
-    T('volume', ['core_stab'], 2, [8, 12]),  // estabilidade da coluna: dead bug, prancha RKC/com peso, ab wheel, body saw
   ],
 };
 
@@ -409,7 +410,7 @@ const planNames = (plan) => (plan ? Object.values(plan.days).flat().map((s) => s
 //     movimento pesado 2 vezes (ex. 2 supinos pesados).
 // Se o plano gerado falhar, é gerado de novo.
 // ---------------------------------------------------------------------
-const RULES_VERSION = 13; // sobe quando as regras mudam: o plano atual é refeito
+const RULES_VERSION = 14; // sobe quando as regras mudam: o plano atual é refeito
 const LEG_PATTERNS = ['squat', 'hinge'];
 const PATTERN_PT = { squat: 'agachamento', hinge: 'peso morto', hpress: 'supino', vpress: 'press de ombros', row: 'remada', vpull: 'puxada' };
 const DAY_PATTERN = { 2: 'ham', 5: 'squat' }; // principal obrigatório: terça leg curl/pull-through, sexta agachamento
@@ -447,8 +448,11 @@ function dayProblems(dow, slots) {
   const seen = new Set();
   for (const { p } of heavy) { if (seen.has(p)) errs.push(`2 exercícios pesados de ${PATTERN_PT[p]}`); seen.add(p); }
   const want = DAY_PATTERN[dow];
-  // Core: um exercício de estabilidade da coluna, ou o L-sit da calistenia nesse dia
-  if (want && !slots.some((s) => (exOf(s).groups || []).includes('core_stab')) && !caliOfDay(dow).some((c) => c.muscles.includes('abs'))) errs.push('falta um exercício de estabilidade da coluna (dead bug, prancha RKC, ab wheel…)');
+  // Core: um exercício de estabilidade da coluna, ou o L-sit da calistenia nesse dia (nunca os dois)
+  const coreSlots = slots.filter((s) => (exOf(s).groups || []).includes('core_stab'));
+  const caliCore = caliOfDay(dow).some((c) => c.muscles.includes('abs'));
+  if (want && !coreSlots.length && !caliCore) errs.push('falta um exercício de estabilidade da coluna (dead bug, prancha RKC, ab wheel…)');
+  if (caliCore && coreSlots.length) errs.push(`o core deste dia é o L-sit, no fim do treino: sem ${coreSlots.map((s) => s.name).join(', ')}`);
   if (want === 'ham') {
     if (!slots.length || !(exOf(slots[0]).groups || []).includes('ham_main') || slots[0].role !== 'forca') errs.push('o exercício principal tem de ser um leg curl pesado (deitado ou sentado)');
     if (slots.some((s) => movePattern(LIB[s.name]) === 'squat' && !exOf(s).light)) errs.push('não pode ter agachamento pesado neste dia');
@@ -691,6 +695,9 @@ function exerciseVolume(name) {
 // ---------------------------------------------------------------------
 const CALI_BY = Object.fromEntries(CALI.map((c) => [c.key, c]));
 function caliOfDay(dow) { return CALI.filter((c) => c.gym && c.days.includes(dow)); }
+// Onde fica no treino: 'start' (logo depois do aquecimento) ou 'end' (depois do último exercício)
+const caliAt = (c) => c.at || 'start';
+const caliOfDayAt = (dow, at) => caliOfDay(dow).filter((c) => caliAt(c) === at);
 function caliLevel(key) { const c = CALI_BY[key]; return Math.max(0, Math.min(((db && db.cali) || {})[key] || 0, c.levels.length - 1)); }
 function caliLvl(key, level = caliLevel(key)) { return CALI_BY[key].levels[level]; }
 function caliSetsOf(dow) { return caliOfDay(dow).reduce((t, c) => t + caliLvl(c.key).sets, 0); }
@@ -707,10 +714,11 @@ function caliOverlap(c, ex) {
   if (!m) return 0;
   return c.muscles.includes(m) ? 1 : (c.sec || []).includes(m) ? 0.5 : 0;
 }
-// Séries de calistenia (do dia) que cansam o músculo deste exercício; setsOf(c) = séries feitas/planeadas
+// Séries de calistenia (do dia) que cansam o músculo deste exercício; setsOf(c) = séries feitas/planeadas.
+// Só a que vem ANTES dos exercícios: o L-sit, no fim do treino, já não cansa nenhum.
 function caliPrior(dow, name, setsOf = (c) => caliLvl(c.key).sets) {
   const ex = LIB[name] || RETIRED[name];
-  return caliOfDay(dow).reduce((t, c) => t + caliOverlap(c, ex) * setsOf(c), 0);
+  return caliOfDayAt(dow, 'start').reduce((t, c) => t + caliOverlap(c, ex) * setsOf(c), 0);
 }
 const caliMet = (lvl, vals) => vals.length >= lvl.sets && vals.every((v) => v >= lvl.target);
 function caliRecord(key, date, level, vals) {
@@ -1247,6 +1255,7 @@ function getPlan(idx) {
     save();
   }
   if (idx >= planIndex() && db.plans[idx].rules === 12) migrateRules12(idx);
+  if (idx >= planIndex() && db.plans[idx].rules === 13) migrateRules13(idx);
   if (idx >= planIndex() && (db.plans[idx].rules !== RULES_VERSION || !planIsValid(db.plans[idx]))) refreshPlanRules(idx);
   if (idx >= planIndex() && planNames(db.plans[idx]).some((n) => !usableName(n))) { swapUnavailable(idx); save(); }
   if (!db.plans[idx].warmup || (idx >= planIndex() && db.plans[idx].routinesV !== ROUTINES_VERSION)) { // planos antigos
@@ -1265,9 +1274,20 @@ function migrateRules12(idx) {
   const bic = (plan.days[4] || []).filter((s) => isBiceps(exOf(s)));
   if (bic.length > 1) plan.days[4] = plan.days[4].filter((s) => s !== bic[bic.length - 1]);
   addDropsets(plan, db.plans[idx - 1]);
+  plan.rules = 13; // a seguir, migrateRules13
+  for (const k of Object.keys(db.drafts)) if (db.drafts[k].dow === 4 && !draftStarted(db.drafts[k])) delete db.drafts[k];
+  save();
+}
+// Regras 13 → 14 (2026-12-18): o L-sit passou para o FIM do treino e substitui o core
+// desses dias. Sem refazer o plano: tira o exercício de core (core_stab) dos dias com
+// L-sit (a sexta). Se assim não ficar válido, refaz como de costume.
+function migrateRules13(idx) {
+  const plan = db.plans[idx];
+  const lsitDays = [1, 2, 3, 4, 5].filter((d) => caliOfDay(d).some((c) => c.muscles.includes('abs')));
+  for (const d of lsitDays) plan.days[d] = (plan.days[d] || []).filter((s) => !(exOf(s).groups || []).includes('core_stab'));
   if (!planIsValid(plan)) return; // refreshPlanRules trata disto
   plan.rules = RULES_VERSION;
-  for (const k of Object.keys(db.drafts)) if (db.drafts[k].dow === 4 && !draftStarted(db.drafts[k])) delete db.drafts[k];
+  for (const k of Object.keys(db.drafts)) if (lsitDays.includes(db.drafts[k].dow) && !draftStarted(db.drafts[k])) delete db.drafts[k];
   save();
 }
 // Regras novas (ou plano inválido): refaz o plano atual/futuro. Só fica igual
@@ -1299,9 +1319,10 @@ function daySlots(dow, iso = todayIso()) {
   return o ? o.slots : basePlanSlots(dow, iso);
 }
 
-// Histórico por exercício (procura pelo nome, em todos os planos)
+// Histórico por exercício (procura pelo nome, em todos os planos). Os dias maus não contam.
 function lastPerformance(name) {
   for (let i = db.sessions.length - 1; i >= 0; i--) {
+    if (db.sessions[i].bad) continue;
     const e = db.sessions[i].entries.find((x) => x.exercise === name);
     if (e) return { date: db.sessions[i].date, sets: e.sets, drops: e.drops || [], prior: e.prior, pos: e.pos };
   }
@@ -1310,6 +1331,7 @@ function lastPerformance(name) {
 function bestOf(name, beforeIdx = db.sessions.length) {
   let w = null, e1 = null, r0 = null;
   for (let i = 0; i < beforeIdx; i++) {
+    if (db.sessions[i].bad) continue; // dia mau: fora dos recordes
     const e = db.sessions[i].entries.find((x) => x.exercise === name);
     if (!e) continue;
     for (const s of e.sets) {
@@ -1383,6 +1405,7 @@ function contextSuggestion(name, prior, cali = 0) {
 // Sessão mais recente deste exercício com um contexto parecido (±1,5 séries antes)
 function similarContext(name, prior) {
   for (let i = db.sessions.length - 1; i >= 0; i--) {
+    if (db.sessions[i].bad) continue;
     const e = db.sessions[i].entries.find((x) => x.exercise === name);
     if (e && e.prior !== undefined && Math.abs(e.prior - prior) <= CTX_GAP - 0.5 && num(e.next)) return { date: db.sessions[i].date, next: num(e.next) };
   }
@@ -1620,7 +1643,7 @@ function sessionDeclines(i) {
     let prev = null;
     for (let j = i - 1; j >= 0 && !prev; j--) {
       const ps = db.sessions[j];
-      if (ps.deload) continue;
+      if (ps.deload || ps.bad) continue;
       prev = ps.entries.find((x) => x.exercise === e.exercise) || null;
     }
     if (!prev || !prev.sets.length || !e.sets.length) continue;
@@ -1638,7 +1661,7 @@ function sessionDeclines(i) {
 // Sugere uma semana leve? Só sugere (não obriga); «Agora não» espera por 2 sessões novas.
 function deloadSuggested() {
   if (isDeload() || (db.deload && db.deload.end >= addDays(todayIso(), -7))) return false;
-  const idx = db.sessions.map((x, i) => i).filter((i) => !db.sessions[i].deload && !(db.sessions[i].checkin && db.sessions[i].checkin.bad));
+  const idx = db.sessions.map((x, i) => i).filter((i) => !db.sessions[i].deload && !db.sessions[i].bad && !(db.sessions[i].checkin && db.sessions[i].checkin.bad));
   const last2 = idx.slice(-2);
   if (last2.length < 2) return false;
   if (db.deloadDismissed && db.sessions[last2[0]].date <= db.deloadDismissed) return false;
@@ -1648,6 +1671,54 @@ function startDeload() {
   const start = todayIso();
   db.deload = { start, end: addDays(start, 6) };
   for (const k of Object.keys(db.drafts)) if (!draftStarted(db.drafts[k])) delete db.drafts[k]; // refaz com −1 série e −10%
+  save();
+}
+
+// --- DIA MAU: a sessão fica no histórico com a etiqueta, mas não conta para a
+// progressão (não baixa pesos, não é «falhei»), nem para os recordes, nem para a
+// «última vez». As sugestões seguintes usam a última sessão normal do exercício.
+const BAD_REASONS = [
+  { k: 'comida', label: 'Comi mal', icon: '🍔' },
+  { k: 'sono', label: 'Dormi mal', icon: '😴' },
+  { k: 'alcool', label: 'Álcool', icon: '🍷' },
+  { k: 'doente', label: 'Doente', icon: '🤒' },
+  { k: 'stress', label: 'Stress/cansaço', icon: '😩' },
+  { k: 'outro', label: 'Outro', icon: '❔' },
+];
+const badReason = (k) => BAD_REASONS.find((r) => r.k === k) || BAD_REASONS[BAD_REASONS.length - 1];
+const badWhyText = (bad) => bad.why.map((r) => `${r.label.toLowerCase()} ×${r.n}`).join(', ');
+const clone = (x) => (x === undefined ? undefined : JSON.parse(JSON.stringify(x)));
+const sameJson = (a, b) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
+function setExState(name, v) { if (v === undefined || v === null) delete db.exercises[name]; else db.exercises[name] = clone(v); }
+// Tira o efeito da sessão: repõe o estado de antes (se nada mudou depois dela) e tira-a do registo da calistenia
+function badDayApply(s) {
+  for (const e of s.entries) {
+    const p = (s.prog || {})[e.exercise];
+    if (p) { if (sameJson(db.exercises[e.exercise], p.a)) setExState(e.exercise, p.b); continue; }
+    // Treinos de antes desta função (sem estado guardado): se foi a sessão mais recente do
+    // exercício, a sugestão volta a sair da última sessão normal
+    const later = db.sessions.some((x) => x !== s && x.date >= s.date && x.entries.some((y) => y.exercise === e.exercise));
+    if (later) continue;
+    const st = (db.exercises[e.exercise] ||= {});
+    const prev = lastPerformance(e.exercise);
+    const pe = prev && [...db.sessions].reverse().find((x) => !x.bad && x.date === prev.date)?.entries.find((y) => y.exercise === e.exercise);
+    if (pe) {
+      st.next = num(pe.next) ?? Math.max(...pe.sets.map((x) => x.w || 0));
+      if (pe.prior !== undefined) st.ctx = { prior: pe.prior, pos: pe.pos }; else delete st.ctx;
+    } else { delete st.next; delete st.ctx; }
+    st.below = 0; st.hint = null;
+  }
+  for (const k of s.cali || []) caliRecord(k.key, s.date, k.level, []);
+}
+// «Afinal foi normal»: volta ao estado que esta sessão deu (se nada mudou entretanto)
+function badDayUndo(s) {
+  for (const [name, p] of Object.entries(s.prog || {})) if (sameJson(db.exercises[name], p.b)) setExState(name, p.a);
+  for (const k of s.cali || []) caliRecord(k.key, s.date, k.level, k.sets);
+}
+// reason = chave de BAD_REASONS, ou null para tirar a etiqueta
+function setSessionBad(s, reason) {
+  const was = !!s.bad;
+  if (reason) { s.bad = reason; if (!was) badDayApply(s); } else if (was) { delete s.bad; badDayUndo(s); }
   save();
 }
 
@@ -1664,7 +1735,7 @@ function planBalance(idx) {
   // Exercícios: subi (quanto) / estagnei
   const byEx = {};
   for (const x of sessions) for (const e of x.entries) {
-    if (x.deload || !e.sets.length) continue;
+    if (x.deload || x.bad || !e.sets.length) continue; // dias maus não entram no subi/estagnei
     (byEx[e.exercise] ||= []).push({ date: x.date, e1: bestE1(e.sets), w: Math.max(...e.sets.map((y) => y.w)), r: Math.max(...e.sets.map((y) => y.r)) });
   }
   const up = [], flat = [];
@@ -1683,12 +1754,17 @@ function planBalance(idx) {
   // Treinos feitos vs planeados (sem os dias sem ginásio)
   const offIn = (db.off || []).filter((d) => d >= start && d < until && !isRestDay(parseDate(d).getDay())).length;
   const workouts = { done: sessions.length, planned: Math.max(0, weeks * 5 - offIn) };
+  // Dias maus: quantos e porquê
+  const badList = sessions.filter((x) => x.bad);
+  const why = {};
+  for (const x of badList) why[x.bad] = (why[x.bad] || 0) + 1;
+  const bad = { n: badList.length, why: BAD_REASONS.filter((r) => why[r.k]).map((r) => ({ k: r.k, label: r.label, icon: r.icon, n: why[r.k] })) };
   // Peso corporal e mobilidade
   const bw = (db.bodyweight || []).filter((x) => x.date >= start && x.date < end);
   const body = bw.length ? { from: bw[0].kg, to: bw[bw.length - 1].kg, diff: Math.round((bw[bw.length - 1].kg - bw[0].kg) * 10) / 10 } : null;
   const mob = [...mobilityDates()].filter((d) => d >= start && d < until).length;
   const days = Math.max(1, Math.round((parseDate(until) - parseDate(start)) / 864e5));
-  return { idx, n: idx + 1, start, end, weeks, up: up.sort((a, b) => b.dw - a.dw), flat, muscles, workouts, body, mobility: { days: mob, of: days }, finished: end <= today };
+  return { idx, n: idx + 1, start, end, weeks, up: up.sort((a, b) => b.dw - a.dw), flat, muscles, workouts, bad, body, mobility: { days: mob, of: days }, finished: end <= today };
 }
 // Músculos a reforçar no plano seguinte: estagnaram ou ficaram abaixo das 10 séries/semana
 function balancePriorities(bal) {
@@ -1732,6 +1808,7 @@ function boostPlan(plan, groups, dows = [1, 2, 3, 4, 5]) {
 function balanceText(b) {
   const L = [`Balanço do plano ${b.n} (${fmtDate(b.start)} – ${fmtDate(addDays(b.end, -1))}, ${b.weeks} ${b.weeks === 1 ? 'semana' : 'semanas'})`];
   L.push(`Treinos: ${b.workouts.done} de ${b.workouts.planned}`);
+  L.push(`Dias maus: ${b.bad.n ? `${b.bad.n} (${badWhyText(b.bad)})` : 'nenhum'}`);
   L.push(`Subi: ${b.up.length ? b.up.map((u) => `${u.name} ${u.dw > 0 ? `+${fmtKg(u.dw)} kg` : `+${u.dr} reps`} (${fmtKg(u.from)}→${fmtKg(u.to)} kg)`).join('; ') : 'nada ainda'}`);
   L.push(`Estagnei: ${b.flat.length ? b.flat.map((f) => `${f.name} (${fmtKg(f.w)} kg)`).join('; ') : 'nada'}`);
   L.push(`Séries por músculo (feitas/planeadas): ${b.muscles.filter((m) => m.planned || m.done).map((m) => `${m.g} ${fmtKg(m.done)}/${fmtKg(m.planned)}`).join(', ')}`);
@@ -1842,6 +1919,10 @@ function finishWorkout(draft) {
   });
   if (!entries.length && !cali.length) return null;
 
+  // Estado da progressão antes e depois desta sessão: um «dia mau» (já ou mais tarde)
+  // repõe o de antes; «afinal foi normal» volta ao de depois.
+  const prog = {};
+  for (const e of entries) if (!prog[e.exercise]) prog[e.exercise] = { b: clone(db.exercises[e.exercise]) };
   for (const e of entries) {
     // Recordes: compara com tudo o que está para trás
     const prev = bestOf(e.exercise);
@@ -1946,6 +2027,7 @@ function finishWorkout(draft) {
     e.next = st.next;                         // sugestão que saiu desta sessão (para comparar contextos)
   }
 
+  for (const [name, p] of Object.entries(prog)) p.a = clone(db.exercises[name]);
   for (const x of cali) {
     const stt = caliStatus(x.key);
     if (stt.ready && stt.next && !stt.blocked) changes.push(`↑ ${x.title}: meta cumprida 2 vezes seguidas, sobe para ${stt.next.name}`);
@@ -1961,9 +2043,11 @@ function finishWorkout(draft) {
     stretch: (draft.stretch || []).filter(Boolean).length,
     routineNames: [...((getPlan(planIndex(draft.date)).warmup || {})[draft.dow] || []), ...((getPlan(planIndex(draft.date)).stretch || {})[draft.dow] || [])],
     cardio: draft.cardio && draft.cardio.done ? { machine: draft.cardio.machine, min: num(draft.cardio.min) || 0 } : null,
+    prog,
   };
   db.sessions.push(session);
   db.sessions.sort((a, b) => a.date.localeCompare(b.date));
+  if (draft.bad) setSessionBad(session, draft.bad); // marcado durante o treino: não conta
   delete db.drafts[draftKey(draft.date, draft.dow)];
   save();
   return session;
@@ -2120,6 +2204,21 @@ function offCard(dow, iso) {
     ${moved.length ? `<ul class="pr-list" style="text-align:left">${moved.map((x) => `<li>${x}</li>`).join('')}</ul>` : ''}
     <button class="btn" data-action="off-day" data-iso="${iso}">Afinal vou treinar</button></div>`;
 }
+// Botão «Dia mau» (no treino, no ecrã de treino concluído e no histórico).
+// id = 'draft' (treino em curso) ou o id da sessão guardada.
+function badDayBox(id, cur) {
+  const open = ui.badPick === id;
+  const r = cur ? badReason(cur) : null;
+  const head = cur
+    ? `<div class="bad-tag"><span>😕 <b>Dia mau</b> · ${r.icon} ${esc(r.label)}</span><button class="link" data-action="bad-open" data-id="${esc(id)}">mudar</button></div>
+       <p class="small muted" style="margin:4px 0 0">Fica no histórico, mas não conta para a progressão: não baixa pesos, não conta como falhado, não entra nos recordes nem na «última vez». A próxima sugestão usa a última sessão normal.</p>`
+    : `<button class="btn btn-sm bad-btn" data-action="bad-open" data-id="${esc(id)}">😕 Dia mau</button>`;
+  const pick = open ? `<div class="bad-pick"><p class="small" style="margin:8px 0 6px">${cur ? 'Mudar o motivo:' : 'Porquê? A sessão fica guardada com esta etiqueta e não conta para a progressão.'}</p>
+      <div class="chips" style="margin:0">${BAD_REASONS.map((x) => `<button class="chip ${cur === x.k ? 'active' : ''}" data-action="bad-set" data-id="${esc(id)}" data-k="${x.k}">${x.icon} ${esc(x.label)}</button>`).join('')}</div>
+      <div class="row" style="margin-top:6px">${cur ? `<button class="btn btn-sm" data-action="bad-set" data-id="${esc(id)}" data-k="">Afinal foi um dia normal</button>` : ''}<button class="link" data-action="bad-open" data-id="">cancelar</button></div></div>` : '';
+  return `<div class="bad-box ${cur ? 'is-bad' : ''}" data-bad-box="${esc(id)}">${head}${pick}</div>`;
+}
+
 // Check-in antes do treino: 3 perguntas rápidas
 function checkinCard(draft) {
   const c = draft.checkin || {};
@@ -2198,11 +2297,12 @@ function renderTreino() {
 
   const draft = getDraft(iso, dow);
   const plan = getPlan(planIndex(iso));
-  view.innerHTML = `<div class="chips">${chips}</div>${banners}${overrideNote(dow, iso)}${checkinCard(draft)}${todayCard}
+  view.innerHTML = `<div class="chips">${chips}</div>${banners}${overrideNote(dow, iso)}${checkinCard(draft)}<div class="card bad-card">${badDayBox('draft', draft.bad)}</div>${todayCard}
     <button class="btn btn-block sum-open" data-action="summary">📋 Resumo do dia</button>
     ${warmupCard(plan.warmup[dow] || [], draft)}
-    ${caliCard(dow, draft)}
+    ${caliCard(dow, draft, 'start')}
     ${slots.map((slot, i) => exerciseCard(slot, draft.entries[i], i === firstStrengthIndex(slots) ? draft : null)).join('')}
+    ${caliCard(dow, draft, 'end')}
     ${stretchCard(plan.stretch[dow] || [], draft)}
     ${CARDIO_DAYS.includes(dow) ? cardioCard(draft) : ''}
     <button class="btn btn-primary btn-block" data-action="finish">Terminar treino</button>
@@ -2378,17 +2478,20 @@ function caliBlock(key, st, ctx, iso) {
     ${hint}${rows}${last}
   </div>`;
 }
-function caliCard(dow, draft) {
-  const list = caliOfDay(dow);
+function caliCard(dow, draft, at = 'start') {
+  const list = caliOfDayAt(dow, at);
   if (!list.length) return '';
   const sets = list.reduce((t, c) => t + caliLvl(c.key).sets, 0);
-  return `<div class="card routine-card cali-card"><div class="row"><h2 style="margin:0">🤸 Calistenia</h2><span class="spacer"></span><span class="tag">${sets} séries · ~${caliMinutes(dow)} min</span></div>
-    <p class="small muted" style="margin:4px 0 6px">Logo depois do aquecimento, antes do treino. Conta no volume semanal e os pesos sugeridos a seguir já têm em conta este cansaço. Descanso ~${CALI_REST} s entre séries.</p>
+  const txt = at === 'end'
+    ? `No fim, depois do último exercício e antes dos alongamentos: assim o core e os flexores da anca chegam frescos ${dow === 5 ? 'ao agachamento' : 'aos exercícios de pernas'}. É o core de hoje e conta no volume semanal. Descanso ~${CALI_REST} s entre séries.`
+    : `Logo depois do aquecimento, antes do treino. Conta no volume semanal e os pesos sugeridos a seguir já têm em conta este cansaço. Descanso ~${CALI_REST} s entre séries.`;
+  return `<div class="card routine-card cali-card cali-${at}"><div class="row"><h2 style="margin:0">🤸 Calistenia${at === 'end' ? ' · no fim' : ''}</h2><span class="spacer"></span><span class="tag">${sets} séries · ~${caliMinutes(dow, at)} min</span></div>
+    <p class="small muted" style="margin:4px 0 6px">${txt}</p>
     ${list.map((c) => caliBlock(c.key, caliState(draft, c.key), 'gym', draft.date)).join('<hr class="cali-hr">')}
   </div>`;
 }
-function caliMinutes(dow) {
-  const secs = caliOfDay(dow).reduce((t, c) => { const l = caliLvl(c.key); return t + l.sets * ((l.unit === 's' ? l.target : 20) + CALI_REST); }, 0);
+function caliMinutes(dow, at = null) {
+  const secs = (at ? caliOfDayAt(dow, at) : caliOfDay(dow)).reduce((t, c) => { const l = caliLvl(c.key); return t + l.sets * ((l.unit === 's' ? l.target : 20) + CALI_REST); }, 0);
   return Math.max(1, Math.round(secs / 60));
 }
 // Fim de semana (separador Noite): pino contra a parede, ~10 min antes da rotina da noite
@@ -2456,11 +2559,14 @@ function cardioCard(draft) {
 
 function summaryCard(s) {
   const n = s.entries.length;
-  return `<div class="banner banner-done">
+  const prog = s.bad ? '<p class="small muted">Dia mau: os pesos para a próxima vez ficam como estavam antes deste treino.</p>' : `
+      ${s.prs && s.prs.length ? `<ul class="pr-list">${s.prs.map((p) => `<li>🏆 <b>Recorde!</b> ${esc(p)}</li>`).join('')}</ul>` : ''}
+      ${s.changes && s.changes.length ? `<ul class="pr-list">${s.changes.map((c) => `<li>${esc(c)}</li>`).join('')}</ul>` : '<p class="small muted">Sem alterações de peso para a próxima vez.</p>'}`;
+  return `<div class="banner banner-done ${s.bad ? 'banner-bad' : ''}">
       <h2>🌸 Treino concluído</h2>
       <p style="margin:0">${n} ${n === 1 ? 'exercício' : 'exercícios'} · ${s.entries.reduce((t, e) => t + e.sets.length, 0)} séries</p>
-      ${s.prs && s.prs.length ? `<ul class="pr-list">${s.prs.map((p) => `<li>🏆 <b>Recorde!</b> ${esc(p)}</li>`).join('')}</ul>` : ''}
-      ${s.changes && s.changes.length ? `<ul class="pr-list">${s.changes.map((c) => `<li>${esc(c)}</li>`).join('')}</ul>` : '<p class="small muted">Sem alterações de peso para a próxima vez.</p>'}
+      ${prog}
+      ${badDayBox(s.id, s.bad)}
       <p class="small muted" style="margin:8px 0 0">Aquecimento ${s.warmup || 0} feitos · Alongamentos ${s.stretch || 0} feitos${s.cardio ? ` · Cardio: ${esc(s.cardio.machine)}, ${s.cardio.min} min` : ''}</p>
     </div>
     <div class="card">${sessionDetails(s, true)}</div>`;
@@ -2599,12 +2705,14 @@ function renderProgresso() {
     view.innerHTML = `${mobilityCard()}${flexCard()}${bodyweightCard()}<div class="card rest-box"><div class="big">📈</div><h2>Ainda sem treinos</h2><p class="muted">Termina o primeiro treino e o teu progresso aparece aqui.</p></div>`;
     return;
   }
-  const names = [...new Set(db.sessions.flatMap((s) => s.entries.map((e) => e.exercise)))].sort((a, b) => a.localeCompare(b));
+  // Gráfico e recordes só com as sessões normais (os dias maus ficam só no histórico)
+  const normal = db.sessions.filter((s) => !s.bad);
+  const names = [...new Set(normal.flatMap((s) => s.entries.map((e) => e.exercise)))].sort((a, b) => a.localeCompare(b));
   if (!names.includes(ui.progExercise)) ui.progExercise = names[0];
 
   const points = [];
   let runBest = -1;
-  for (const s of db.sessions) {
+  for (const s of normal) {
     const e = s.entries.find((x) => x.exercise === ui.progExercise);
     if (!e) continue;
     const y = ui.progMetric === 'peso'
@@ -2613,7 +2721,7 @@ function renderProgresso() {
     points.push({ date: s.date, y, pr: runBest >= 0 && y > runBest });
     runBest = Math.max(runBest, y);
   }
-  const allPrs = db.sessions.flatMap((s) => (s.prs || []).map((p) => ({ date: s.date, p }))).reverse();
+  const allPrs = normal.flatMap((s) => (s.prs || []).map((p) => ({ date: s.date, p }))).reverse();
   const totalSets = db.sessions.reduce((t, s) => t + s.entries.reduce((a, e) => a + e.sets.length, 0), 0);
 
   view.innerHTML = `
@@ -2629,7 +2737,7 @@ function renderProgresso() {
     ${mobilityCard()}
     ${flexDue() ? '' : flexCard()}
     ${bodyweightCard()}
-    <div class="card">
+    ${points.length ? `<div class="card">
       <label class="field">Exercício
         <select data-action="prog-exercise">${names.map((n) => `<option ${n === ui.progExercise ? 'selected' : ''}>${esc(n)}</option>`).join('')}</select>
       </label>
@@ -2643,7 +2751,7 @@ function renderProgresso() {
         <div class="stat"><b>${fmtKg(points[points.length - 1].y)} kg</b><span>Último</span></div>
         <div class="stat"><b>${points.length}</b><span>Treinos</span></div>
       </div>
-    </div>
+    </div>` : ''}
     ${allPrs.length ? `<div class="card"><h2>🏆 Recordes pessoais</h2><ul class="pr-list" style="margin:0">${allPrs.slice(0, 10).map((x) => `<li><span class="muted">${fmtDate(x.date)}</span> · ${esc(x.p)}</li>`).join('')}</ul></div>` : ''}
     <div class="card"><h2>Histórico de treinos</h2>${[...db.sessions].reverse().map((s) => sessionDetails(s)).join('')}</div>`;
 }
@@ -2766,10 +2874,10 @@ function chartSvg(points) {
 function sessionDetails(s, open = false) {
   const items = s.entries.map((e) => `<li><b>${esc(e.exercise)}</b>: ${e.sets.map((x) => `${fmtKg(x.w)}×${x.r}${hasRir(x.rir) ? ` @${rirStr(x.rir)}` : ''}`).join(', ')}${e.drops && e.drops.length ? ` <span class="drop-hist">↘ drop ${e.drops.map((x) => `${fmtKg(x.w)}×${x.r}`).join(' → ')}</span>` : ''}</li>`).join('')
     + (s.cardio ? `<li>Cardio: ${esc(s.cardio.machine)}, ${s.cardio.min} min</li>` : '');
-  return `<details class="hist" ${open ? 'open' : ''}>
-    <summary><b>${fmtDate(s.date, true)}</b> <span>${esc(s.dayName || DIAS[s.dow])}</span>${s.plan ? ` <span class="tag">Plano ${s.plan}</span>` : ''}${s.prs && s.prs.length ? ' 🏆' : ''}</summary>
+  return `<details class="hist ${s.bad ? 'hist-bad' : ''}" ${open || ui.histOpen === s.id ? 'open' : ''} data-hist="${s.id}">
+    <summary><b>${fmtDate(s.date, true)}</b> <span>${esc(s.dayName || DIAS[s.dow])}</span>${s.plan ? ` <span class="tag">Plano ${s.plan}</span>` : ''}${s.bad ? ` <span class="tag bad">😕 ${esc(badReason(s.bad).label)}</span>` : s.prs && s.prs.length ? ' 🏆' : ''}</summary>
     <ul>${items}</ul>
-    ${open ? '' : `<button class="btn btn-sm btn-danger" data-action="delete-session" data-id="${s.id}">Apagar este treino</button>`}
+    ${open ? '' : `${badDayBox(s.id, s.bad)}<button class="btn btn-sm btn-danger" data-action="delete-session" data-id="${s.id}">Apagar este treino</button>`}
   </details>`;
 }
 
@@ -2863,7 +2971,7 @@ function renderPlano() {
       </details>`).join('');
     return `<div class="card">
       <div class="row"><h2 style="margin:0">${DIAS[d]} · ${DAY_NAMES[d]}</h2><span class="spacer"></span><span class="small muted">${slots.length} ex. · ${sets} séries · ≈${estimateMinutes(slots)} min</span></div>
-      ${caliOfDay(d).length ? `<p class="small cali-plan">🤸 Antes do treino: ${caliOfDay(d).map((c) => `<b>${esc(c.title)}</b> (nível ${caliLevel(c.key) + 1}: ${esc(caliLvl(c.key).name)}, ${caliDose(caliLvl(c.key))})`).join(' · ')} · +${caliSetsOf(d)} séries, ~${caliMinutes(d)} min</p>` : ''}
+      ${['start', 'end'].filter((at) => caliOfDayAt(d, at).length).map((at) => `<p class="small cali-plan">🤸 ${at === 'end' ? 'No fim do treino (antes dos alongamentos)' : 'Antes do treino'}: ${caliOfDayAt(d, at).map((c) => `<b>${esc(c.title)}</b> (nível ${caliLevel(c.key) + 1}: ${esc(caliLvl(c.key).name)}, ${caliDose(caliLvl(c.key))})`).join(' · ')} · +${caliOfDayAt(d, at).reduce((t, c) => t + caliLvl(c.key).sets, 0)} séries, ~${caliMinutes(d, at)} min</p>`).join('')}
       ${items}
       <button class="btn btn-sm" style="margin-top:10px" data-action="add-ex" data-dow="${d}">+ Adicionar exercício</button>
     </div>`;
@@ -3011,8 +3119,12 @@ function daySummary(dow, iso = todayIso()) {
         + (e.warm && e.warm.length ? ` (aquec. ${e.warm.map((x) => `${fmtKg(x.w)}×${x.r}`).join(', ')})` : ''),
     }));
     const notes = done.entries.filter((e) => (db.notes[e.exercise] || '').trim()).map((e) => ({ name: e.exercise, text: db.notes[e.exercise].trim() }));
-    rows.unshift(...(done.cali || []).map((k) => ({ name: `${k.title}: ${k.name}`, text: `${k.sets.join(', ')} ${k.unit === 's' ? 's' : 'reps'}${k.met ? ' (meta ✓)' : ''}` })));
-    return { ...head, done: true, rows, prs: done.prs || [], changes: done.changes || [], notes };
+    const caliRow = (k) => ({ name: `${k.title}: ${k.name}`, text: `${k.sets.join(', ')} ${k.unit === 's' ? 's' : 'reps'}${k.met ? ' (meta ✓)' : ''}` });
+    const atEnd = (k) => CALI_BY[k.key] && caliAt(CALI_BY[k.key]) === 'end';
+    rows.unshift(...(done.cali || []).filter((k) => !atEnd(k)).map(caliRow));
+    rows.push(...(done.cali || []).filter(atEnd).map(caliRow));
+    const bad = done.bad ? badReason(done.bad).label : null;
+    return { ...head, done: true, rows, prs: bad ? [] : done.prs || [], changes: bad ? [] : done.changes || [], notes, bad };
   }
   const slots = daySlots(dow, iso);
   const draft = getDraft(iso, dow);
@@ -3023,11 +3135,14 @@ function daySummary(dow, iso = todayIso()) {
     const kg = bw ? (w > 0 ? `corpo +${fmtKg(w)} kg` : 'peso do corpo') : w ? `${fmtKg(w)} kg` : '1.ª vez';
     return { name: slot.name, target: `${slot.sets}×${slot.repMin}–${slot.repMax}${repUnit(slot.name) === 's' ? ' s' : ''}`, kg, rir: isHold(slot.name) ? 'por tempo' : `RIR ${rirText(slot.role, en.rirPlus || 0)}`, drop: !!en.drops };
   });
-  rows.unshift(...caliOfDay(dow).map((c) => { const l = caliLvl(c.key); return { name: `${c.title}: ${l.name}`, target: `${l.sets}×${l.target}${l.unit === 's' ? ' s' : ''}`, kg: 'peso do corpo', rir: `calistenia, nível ${caliLevel(c.key) + 1}`, drop: false }; }));
-  return { ...head, done: false, rows };
+  const caliRow = (c) => { const l = caliLvl(c.key); return { name: `${c.title}: ${l.name}`, target: `${l.sets}×${l.target}${l.unit === 's' ? ' s' : ''}`, kg: 'peso do corpo', rir: `calistenia, nível ${caliLevel(c.key) + 1}${caliAt(c) === 'end' ? ', no fim' : ''}`, drop: false }; };
+  rows.unshift(...caliOfDayAt(dow, 'start').map(caliRow));
+  rows.push(...caliOfDayAt(dow, 'end').map(caliRow));
+  return { ...head, done: false, rows, bad: draft.bad ? badReason(draft.bad).label : null };
 }
 function summaryText(sm) {
   const lines = [`${sm.day} · ${sm.name} · ${sm.date} · Plano ${sm.plan}, semana ${sm.week}${sm.done ? ' · feito' : ' · plano'}`];
+  if (sm.bad) lines.push(`Dia mau (${sm.bad.toLowerCase()}): não conta para a progressão`);
   if (sm.done) {
     sm.rows.forEach((r) => lines.push(`${r.name}: ${r.text}`));
     if (sm.prs.length) lines.push(`Recordes: ${sm.prs.join('; ')}`);
@@ -3050,7 +3165,7 @@ function openSummary(dow) {
   $('#modal-body').innerHTML = `
     <div class="summary">
       <div class="row"><div><h2 style="margin:0">${esc(sm.day)} · ${esc(sm.name)}</h2>
-        <p class="small muted" style="margin:2px 0 0">${esc(sm.date)} · Plano ${sm.plan}, semana ${sm.week} · ${sm.done ? 'feito ✓' : 'plano de hoje'}</p></div>
+        <p class="small muted" style="margin:2px 0 0">${esc(sm.date)} · Plano ${sm.plan}, semana ${sm.week} · ${sm.done ? 'feito ✓' : 'plano de hoje'}${sm.bad ? ` · 😕 dia mau (${esc(sm.bad.toLowerCase())})` : ''}</p></div>
         <span class="spacer"></span><button class="btn btn-sm" data-close>Fechar</button></div>
       <ol class="sum-list">${rows}</ol>
       ${extra}
@@ -3092,6 +3207,9 @@ function openBalance(idx) {
         <div class="stat"><b>${b.body ? `${b.body.diff >= 0 ? '+' : ''}${fmtKg(b.body.diff)} kg` : '—'}</b><span>peso corporal</span></div>
         <div class="stat"><b>${b.mobility.days}/${b.mobility.of}</b><span>dias mobilidade</span></div>
       </div>
+      <div class="sum-sec bal-bad"><b>😕 Dias maus</b> <span class="muted small">não contam para a progressão</span><br>${b.bad.n
+        ? `${b.bad.n} ${b.bad.n === 1 ? 'treino' : 'treinos'}: ${b.bad.why.map((r) => `${r.icon} ${esc(r.label.toLowerCase())} ×${r.n}`).join(' · ')}`
+        : '<span class="muted">Nenhum.</span>'}</div>
       <div class="sum-sec"><b>📈 Subi</b><br>${b.up.length ? b.up.map((u) => `${esc(u.name)}: ${u.dw > 0 ? `+${fmtKg(u.dw)} kg` : `+${u.dr} reps`} <span class="muted">(${fmtKg(u.from)} → ${fmtKg(u.to)} kg)</span>`).join('<br>') : '<span class="muted">Ainda nada.</span>'}</div>
       <div class="sum-sec"><b>➖ Estagnei</b><br>${b.flat.length ? b.flat.map((f) => `${esc(f.name)} <span class="muted">(${fmtKg(f.w)} kg, ${f.times}×)</span>`).join('<br>') : '<span class="muted">Nada.</span>'}</div>
       <div class="sum-sec"><b>Séries por músculo</b> <span class="muted small">feitas / planeadas</span>${mus}</div>
@@ -3199,6 +3317,29 @@ main.addEventListener('click', (ev) => {
   }
 
   if (a === 'summary') { openSummary(ui.dow); return; }
+  if (a === 'bad-open') {
+    const id = el.dataset.id;
+    ui.badPick = ui.badPick === id ? null : id || null;
+    if (id && id !== 'draft') ui.histOpen = id;
+    render(); return;
+  }
+  if (a === 'bad-set') {
+    const id = el.dataset.id, k = el.dataset.k || null;
+    ui.badPick = null;
+    if (id === 'draft') {
+      const d = getDraft(iso, ui.dow);
+      if (k) d.bad = k; else delete d.bad;
+      save();
+    } else {
+      const ses = db.sessions.find((x) => x.id === id);
+      if (!ses) return;
+      ui.histOpen = id;
+      setSessionBad(ses, k);
+    }
+    render();
+    toast(k ? `😕 Dia mau (${badReason(k).label.toLowerCase()}): não conta para a progressão` : 'Dia normal: conta outra vez');
+    return;
+  }
   if (a === 'checkin') {
     const d = getDraft(iso, ui.dow);
     d.checkin = { ...(d.checkin || {}), [el.dataset.k]: Number(el.dataset.v) };

@@ -383,3 +383,16 @@ details.tempo[open] > summary::after { transform: none; content: "✕"; font-siz
 .set.cali-set { grid-template-columns: 26px 1fr auto 50px; }
 .cali-hr { border: 0; border-top: 1px solid var(--line); margin: 12px 0 6px; }
 .cali-plan { margin: 4px 0 8px; padding: 8px 10px; border-radius: 10px; background: var(--card-2); }
+
+/* Dia mau: etiqueta e escolha do motivo (treino, treino concluído, histórico) */
+.bad-card { padding: 10px 14px; }
+.bad-box { margin: 8px 0; }
+.bad-card .bad-box { margin: 0; }
+.bad-box.is-bad { background: #f4f1f8; border-radius: 12px; padding: 8px 10px; }
+.bad-tag { display: flex; align-items: center; gap: 8px; justify-content: space-between; font-size: 14px; }
+.bad-btn { color: var(--muted); }
+.bad-pick .chips { flex-wrap: wrap; overflow: visible; }
+.bad-pick .chip { font-size: 13px; }
+.tag.bad { background: #ece6f3; color: #5d4a78; }
+details.hist-bad summary b { color: var(--muted); }
+.banner-bad { background: linear-gradient(135deg, #fff 0%, #ece6f3 100%); }

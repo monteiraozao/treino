@@ -10,7 +10,7 @@
 //    semana), de não repetir exercícios na semana, nem tem excluídos.
 //    Calistenia antes do treino (L-sit ter/sex, dips na barra qua, pull-ups
 //    explosivos qui) conta no volume e no mínimo de séries do dia; tira o
-//    core da terça, o pushdown da quarta, o 2.º bíceps da quinta e a adução da sexta.
+//    core da terça e da sexta (o L-sit, no fim do treino, substitui-o), o pushdown da quarta, o 2.º bíceps da quinta e a adução da sexta.
 //    Dropsets pelo músculo principal do dia, nunca em variantes nem compostos pesados.
 // 2. Simula dados antigos (formato v2, plano com agachamento + peso morto na
 //    terça) e confirma que o plano atual é refeito ao abrir e que o histórico
@@ -100,8 +100,8 @@ function checkPlans(n) {
       if (sq.filter(legHeavy).length > 1) bad('2 variações de agachamento');
       if (hi.filter(legHeavy).length > 1) bad('2 variações de peso morto');
       if (sq.length && hi.length) bad('agachamento e peso morto no mesmo dia');
-      if (dow === 5 && !day.some((s) => L[s.name].groups.includes('core_stab'))) bad('sexta sem core de estabilidade');
-      if (dow === 2 && day.some((s) => L[s.name].groups.includes('core_stab'))) bad('terça com core de estabilidade (o core é o L-sit)');
+      // O core da terça e da sexta é o L-sit, no fim do treino: nunca os dois
+      if ((dow === 2 || dow === 5) && day.some((s) => L[s.name].groups.includes('core_stab'))) bad('core de estabilidade num dia de L-sit (o core é o L-sit)');
       if (dow === 5 && day.some((s) => ['abductors', 'adductors'].includes(L[s.name].muscles[0]))) bad('sexta com abdução/adução (saiu para a calistenia)');
       // Core: sem prancha normal nem variantes avançadas logo de início; por tempo 15–40 s, por reps 8–12
       for (const c of day.filter((s) => L[s.name].groups.includes('core_stab'))) {
@@ -396,7 +396,7 @@ function checkPlans(n) {
         noShoulder: !p.days[3].some((s) => LIB[s.name].groups.includes('shoulder_press')), hist: db.sessions.length === nSes && !!lastPerformance('Smith Incline Bench Press'),
         w: db.exercises['Smith Incline Bench Press'].next };
     });
-    const fxOk = fx.rules === 13 && fx.valid && fx.noShoulder && fx.hist && fx.w === 52.5;
+    const fxOk = fx.rules === 14 && fx.valid && fx.noShoulder && fx.hist && fx.w === 52.5;
     console.log(`\nPlano em curso refeito (regras v${fx.rules}): quarta → ${fx.wed.join(' | ')}`);
     console.log(`  sem press de ombros: ${fx.noShoulder ? 'sim' : 'NÃO'} · plano válido: ${fx.valid ? 'sim' : 'NÃO'} · histórico e pesos iguais: ${fx.hist && fx.w === 52.5 ? 'sim' : 'NÃO'}`);
     if (!fxOk) { ok = false; console.log('  ✗', JSON.stringify(fx)); }
@@ -405,11 +405,13 @@ function checkPlans(n) {
     const c = await p2.evaluate(() => {
       const idx = planIndex(), plan = db.plans[idx], iso = todayIso();
       const out = {};
-      // Põe Prancha RKC na sexta (a vaga de core; na terça o core é o L-sit)
+      // Desde 2026-12-18 o plano não tem core (o L-sit substitui-o). A progressão do core
+      // continua na app: testa-se com uma Prancha RKC posta à mão na sexta, como se a sexta
+      // não tivesse L-sit (aí volta a ser preciso um exercício de core).
+      CALI_BY.lsit.days = [2];
+      plan.days[5].push({ id: uid(), name: 'Prancha RKC', role: 'volume', sets: 2, repMin: 8, repMax: 12 });
       const ci = (d) => plan.days[d].findIndex((s) => LIB[s.name].groups.includes('core_stab'));
-      const setCore = (d, name) => { const s = plan.days[d][ci(d)]; s.name = name; [s.repMin, s.repMax] = slotRange(name, [8, 12]); };
-      for (const s of Object.values(plan.days).flat()) if (s.name === 'Prancha RKC') s.name = 'Dead Bug';
-      setCore(5, 'Prancha RKC');
+      { const s = plan.days[5][ci(5)]; [s.repMin, s.repMax] = slotRange(s.name, [8, 12]); }
       save();
       const slot = plan.days[5][ci(5)];
       out.range = `${slot.repMin}-${slot.repMax}`;
@@ -431,24 +433,25 @@ function checkPlans(n) {
       out.max = h2 && h2.next === 'Prancha com peso' && /40 s/.test(h2.text) && db.exercises['Prancha RKC'].outgrown === true;
       out.cardBtn = /data-action="core-next"/.test(exerciseCard(slot, getDraft(iso, 5).entries.find((e) => e.exercise === slot.name)));
       const r = coreNext('Prancha RKC');
-      out.switched = r.ok && slot.name === 'Prancha com peso' && slot.repMin === 15 && slot.repMax === 40 && planIsValid(plan);
+      out.switched = r.ok && slot.name === 'Prancha com peso' && slot.repMin === 15 && slot.repMax === 40;
       // Prancha com peso no máximo → +2,5 kg
       const h3 = run(40, '10');
       out.weighted = h3 && /12,5 kg/.test(h3.text) && db.exercises['Prancha com peso'].next === 12.5;
-      // Ab wheel de joelhos no máximo → de pé (que fica desbloqueada); a RKC já não volta
+      // Ab wheel de joelhos no máximo → de pé fica desbloqueada; a RKC já não volta
       db.exercises['Ab Wheel (joelhos)'] = { outgrown: true };
+      out.noRkc = !coreLevelOk(LIB['Prancha RKC']) && !coreLevelOk(LIB['Ab Wheel (joelhos)']);
+      out.standing = coreLevelOk(LIB['Ab Wheel (de pé)']);
+      CALI_BY.lsit.days = [2, 5];
+      // Planos novos: nunca core de estabilidade (terça e sexta têm o L-sit no fim)
       const gen = Array.from({ length: 40 }, () => generatePlan(idx + 1));
-      const cores = gen.flatMap((p) => [5].map((dd) => p.days[dd].find((s) => LIB[s.name].groups.includes('core_stab')).name));
-      out.noRkc = !cores.includes('Prancha RKC') && !cores.includes('Ab Wheel (joelhos)');
-      out.standing = cores.includes('Ab Wheel (de pé)');
-      out.cores = [...new Set(cores)];
+      out.cores = [...new Set(gen.flatMap((p) => [1, 2, 3, 4, 5].flatMap((dd) => p.days[dd].filter((s) => LIB[s.name].groups.includes('core_stab')).map((s) => s.name))))];
       return out;
     });
-    const cOk = c.range === '15-40' && c.card.unit && !c.card.rir && c.card.tag && c.mid && c.max && c.cardBtn && c.switched && c.weighted && c.noRkc && c.standing;
+    const cOk = c.range === '15-40' && c.card.unit && !c.card.rir && c.card.tag && c.mid && c.max && c.cardBtn && c.switched && c.weighted && c.noRkc && c.standing && !c.cores.length;
     console.log(`\nCore: Prancha RKC ${c.range} s · cartão em segundos sem RIR: ${c.card.unit && !c.card.rir ? 'sim' : 'NÃO'}`);
     console.log(`  40 s em todas → sugere Prancha com peso: ${c.max ? 'sim' : 'NÃO'} · botão «Mudar»: ${c.cardBtn ? 'sim' : 'NÃO'} · trocada no plano: ${c.switched ? 'sim' : 'NÃO'}`);
     console.log(`  Prancha com peso no máximo → +2,5 kg: ${c.weighted ? 'sim' : 'NÃO'} · variantes fáceis não voltam: ${c.noRkc ? 'sim' : 'NÃO'} · ab wheel de pé desbloqueada: ${c.standing ? 'sim' : 'NÃO'}`);
-    console.log('  Core nos planos seguintes:', c.cores.join(', '));
+    console.log(`  Core de estabilidade em 40 planos novos (o L-sit substitui-o): ${c.cores.length ? c.cores.join(', ') : 'nenhum'}`);
     if (!cOk) { ok = false; console.log('  ✗', JSON.stringify(c)); }
     if (errors.length) console.log('Erros na página:', errors);
   } finally {

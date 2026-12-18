@@ -1,4 +1,4 @@
-// Teste da calistenia: progressões por níveis (L-sit, muscle-up em 2 partes,
+// Teste da calistenia: progressões por níveis (L-sit no fim do treino, muscle-up em 2 partes,
 // pino ao fim de semana), registo de reps/tempo, sugestão de subir de nível
 // ao cumprir a meta em 2 sessões seguidas, volume semanal e fadiga/contexto
 // nos pesos dos exercícios seguintes.
@@ -35,17 +35,28 @@ async function open(browser, day) {
       for (const d of [1, 2, 3, 4, 5]) for (const s of plan.days[d]) for (const [g, c] of Object.entries(exerciseVolume(s.name))) noCali[g] += c * s.sets;
       const diff = Object.fromEntries(Object.keys(withCali).map((g) => [g, withCali[g] - noCali[g]]).filter(([, v]) => v));
       ui.dow = 2; render();
-      const cards = [...document.querySelectorAll('#view-treino > .card, #view-treino > article')].map((c) => (c.classList.contains('cali-card') ? 'cali' : /Aquecimento/.test(c.querySelector('h2') ? c.querySelector('h2').textContent : '') ? 'aquec' : c.classList.contains('ex') ? 'ex' : 'outro'));
-      const order = cards.filter((x) => x !== 'outro');
-      const tue = { order: order.slice(0, 3).join(','), rows: document.querySelectorAll('.cali-card .cali-set').length, txt: document.querySelector('.cali-card').textContent };
+      const cardOrder = () => [...document.querySelectorAll('#view-treino > .card, #view-treino > article')].map((c) => {
+        const h = c.querySelector('h2') ? c.querySelector('h2').textContent : '';
+        return c.classList.contains('cali-card') ? 'cali' : /Aquecimento/.test(h) ? 'aquec' : /Alongamentos/.test(h) ? 'along' : c.classList.contains('ex') ? 'ex' : 'outro';
+      }).filter((x) => x !== 'outro').join(',').replace(/(ex,)+ex/, 'ex…');
+      const tue = { order: cardOrder(), rows: document.querySelectorAll('.cali-card .cali-set').length, txt: document.querySelector('.cali-card').textContent };
+      ui.dow = 5; render();
+      const fri = { order: cardOrder(), txt: document.querySelector('.cali-card').textContent, core: plan.days[5].filter((s) => (exOf(s).groups || []).includes('core_stab')).map((s) => s.name),
+        coreTue: plan.days[2].filter((s) => (exOf(s).groups || []).includes('core_stab')).length,
+        prior: [2, 5].flatMap((d) => plan.days[d].map((s) => caliPrior(d, s.name))).reduce((t, x) => t + x, 0),
+        planTxt: (() => { ui.tab = 'plano'; render(); const t = document.querySelector('#view-plano').textContent; ui.tab = 'treino'; render(); return t; })() };
       ui.dow = 1; render();
       const mon = !!document.querySelector('.cali-card');
       const vol = Object.entries(withCali).filter(([g, n]) => n > 20 || n < ({ Glúteos: 0, Gémeos: 6, Core: 6 }[g] ?? 10));
-      return { days, diff, tue, mon, vol, bic4: plan.days[4].filter((s) => isBiceps(exOf(s))).length, sets: [2, 3, 4, 5].map((d) => plan.days[d].reduce((t, s) => t + s.sets, 0) + caliSetsOf(d)) };
+      return { days, diff, tue, fri, mon, vol, bic4: plan.days[4].filter((s) => isBiceps(exOf(s))).length, sets: [2, 3, 4, 5].map((d) => plan.days[d].reduce((t, s) => t + s.sets, 0) + caliSetsOf(d)) };
     });
     check(a.days[2].join() === 'lsit' && a.days[3].join() === 'mu_push' && a.days[4].join() === 'mu_pull' && a.days[5].join() === 'lsit' && !a.days[1].length,
       `L-sit ter/sex, muscle-up a empurrar qua, a puxar qui (${JSON.stringify(a.days)})`);
-    check(a.tue.order === 'aquec,cali,ex', `Terça: calistenia logo depois do aquecimento, antes do treino (${a.tue.order})`);
+    check(a.tue.order === 'aquec,ex…,cali,along', `Terça: L-sit no FIM, depois do último exercício e antes dos alongamentos (${a.tue.order})`);
+    check(a.fri.order === 'aquec,ex…,cali,along' && /no fim/.test(a.fri.txt) && /agachamento/.test(a.fri.txt), `Sexta: L-sit no fim, antes dos alongamentos (${a.fri.order})`);
+    check(!a.fri.core.length && !a.fri.coreTue, `L-sit substitui o core: sem exercício de core na terça nem na sexta (${a.fri.core.join(', ')})`);
+    check(a.fri.prior === 0, 'O L-sit (no fim) não conta na fadiga de nenhum exercício de terça/sexta');
+    check(/No fim do treino \(antes dos alongamentos\): L-sit/.test(a.fri.planTxt) && /Antes do treino: Muscle-up · empurrar/.test(a.fri.planTxt), 'Separador Plano: L-sit «no fim do treino», muscle-up «antes do treino»');
     check(a.tue.rows === 3 && /Suporte de braços esticados/.test(a.tue.txt) && /3 × 20 s/.test(a.tue.txt) && /Meta para subir/.test(a.tue.txt), 'Terça: L-sit nível 1, suporte de braços esticados 3 × 20 s, com meta para subir');
     check(!a.mon, 'Segunda: sem calistenia');
     check(a.diff.Core === 6 && a.diff.Peito === 3 && a.diff.Tríceps === 6 && a.diff.Costas === 3 && a.diff.Bíceps === 3, `Volume semanal conta a calistenia ${JSON.stringify(a.diff)}`);
@@ -170,7 +181,19 @@ async function open(browser, day) {
       const p = getPlan(idx);
       return { rules: p.rules, same: before === [1, 2, 3, 5].map((d) => p.days[d].map((s) => s.name).join()).join('|'), hammer: p.days[4].some((s) => s.name === 'Hammer Curl'), valid: planIsValid(p), drops: p.days[4].filter((s) => s.drop).map((s) => s.name) };
     });
-    check(mg.rules === 13 && mg.same && !mg.hammer && mg.valid, `Plano em curso: só sai o 2.º bíceps da quinta, o resto fica (dropsets na quinta: ${mg.drops.join(', ')})`);
+    check(mg.rules === 14 && mg.same && !mg.hammer && mg.valid, `Plano em curso: só sai o 2.º bíceps da quinta, o resto fica (dropsets na quinta: ${mg.drops.join(', ')})`);
+    // Plano em curso com as regras 13 (core na sexta + L-sit antes): só sai o core da sexta
+    const m13 = await page.evaluate(() => {
+      const idx = planIndex(), plan = db.plans[idx];
+      plan.days[5].push({ id: uid(), name: 'Dead Bug', role: 'volume', sets: 2, repMin: 8, repMax: 12 });
+      plan.rules = 13; db.drafts = {}; save();
+      const before = [1, 2, 3, 4].map((d) => plan.days[d].map((s) => s.name).join()).join('|');
+      const fri = plan.days[5].filter((s) => s.name !== 'Dead Bug').map((s) => s.name).join();
+      const bad = dayProblems(5, plan.days[5]);
+      const p = getPlan(idx);
+      return { rules: p.rules, bad, same: before === [1, 2, 3, 4].map((d) => p.days[d].map((s) => s.name).join()).join('|') && fri === p.days[5].map((s) => s.name).join(), valid: planIsValid(p) };
+    });
+    check(m13.rules === 14 && m13.same && m13.valid && m13.bad.some((x) => /core deste dia é o L-sit/.test(x)), `Plano em curso (regras 13): só sai o core da sexta, o resto fica igual («${m13.bad.join('; ')}»)`);
     check(!page.errors.length, `Sem erros na página ${page.errors.join(' | ')}`);
 
     // ---------------- 5. Fim de semana: pino contra a parede no separador Noite ----------------

@@ -151,16 +151,20 @@ const CARDIO_MACHINES = ['Passadeira inclinada', 'Bicicleta', 'Elíptica'];
 // CALISTENIA: progressões por níveis. Cada nível tem séries × meta
 // (reps ou segundos). Cumprir a meta em todas as séries em 2 sessões
 // seguidas → a app sugere subir de nível.
-//   gym: feita no ginásio logo depois do aquecimento, antes do treino
-//   principal. Cansa os mesmos músculos: conta no volume semanal
-//   (muscles = série inteira, sec = meia série) e na fadiga/contexto
-//   dos exercícios seguintes.
+//   gym: feita no ginásio. Por defeito logo depois do aquecimento, antes
+//   do treino principal: cansa os mesmos músculos, conta no volume semanal
+//   (muscles = série inteira, sec = meia série) e na fadiga/contexto dos
+//   exercícios seguintes.
+//   at: 'end' = no FIM do treino, depois do último exercício e antes dos
+//   alongamentos (o L-sit cansa o core e os flexores da anca, que fazem
+//   falta no agachamento). Conta no volume, mas não na fadiga de nenhum
+//   exercício (já não vem nada depois). Substitui o core desse dia.
 //   days = dias da semana (0 = domingo).
 //   needs = só desbloqueia quando essa progressão estiver no último nível.
 // =====================================================================
 const CALI = [
   {
-    key: 'lsit', title: 'L-sit', gym: true, days: [2, 5], muscles: ['abs'], sec: ['triceps'], where: 'Paralelas ou 2 bancos',
+    key: 'lsit', title: 'L-sit', gym: true, at: 'end', days: [2, 5], muscles: ['abs'], sec: ['triceps'], where: 'Paralelas ou 2 bancos',
     levels: [
       { name: 'Suporte de braços esticados', sets: 3, target: 20, unit: 's', desc: 'Nas paralelas (ou entre 2 bancos), braços esticados, ombros para baixo e longe das orelhas, corpo direito. Aguenta sem dobrar os cotovelos.' },
       { name: 'Tuck sit', sets: 3, target: 15, unit: 's', desc: 'Em suporte, sobe os joelhos dobrados até à altura da anca e aguenta. Costas direitas, ombros para baixo.' },
