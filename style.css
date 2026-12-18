@@ -399,3 +399,13 @@ details.hist summary > b { white-space: nowrap; }
 .bad-tag > span { min-width: 0; }
 details.hist-bad summary b { color: var(--muted); }
 .banner-bad { background: linear-gradient(135deg, #fff 0%, #ece6f3 100%); }
+
+/* Dias sem ginásio e treino em casa */
+.off-ask { padding: 12px 14px; }
+.off-range { gap: 8px; flex-wrap: wrap; align-items: flex-end; margin-top: 8px; }
+.off-range label { display: flex; flex-direction: column; gap: 2px; flex: 1 1 120px; }
+.off-range input[type="date"] { min-height: 40px; font-size: 15px; width: 100%; }
+.home-card h2 { font-size: 18px; }
+.home-ex h3 { font-size: 16px; }
+.tag-tempo { background: var(--laca-soft); color: var(--laca); font-size: 11px; padding: 1px 7px; }
+.home-done .pr-list li { margin-bottom: 6px; }

@@ -295,6 +295,9 @@ function freshDb() {
     deloadDismissed: null, // data da última sessão quando disse «Agora não»
     balanceSeen: {}, // balanços de plano já vistos: { idx: true }
     pauseFrom: isoDate(mondayOf(new Date())), // semanas sem treinos a partir daqui não contam para o plano
+    homeProg: {},    // treino em casa: progressão por exercício { key: { level, target } }
+    homeDraft: {},   // treino em casa em curso: { 'AAAA-MM-DD': { dow, warm, items } }
+    homeLog: [],     // treinos em casa feitos: [{ date, dow, items: [...] }]
   };
 }
 
@@ -358,6 +361,13 @@ if (!db.rowsBack) {
   for (const n of Object.keys(db.excludedWhy || {})) if (back(n)) delete db.excludedWhy[n];
   db.rowsBack = true;
 }
+// Dias sem ginásio passam a ter treino em casa: as reorganizações antigas da
+// semana (músculos passados para outros dias) saem desta semana em diante.
+if (!db.homeV) {
+  const mon = isoDate(mondayOf(new Date()));
+  for (const k of Object.keys(db.overrides || {})) if (db.overrides[k].why === 'off' && k.split('|')[0] >= mon) delete db.overrides[k];
+  db.homeV = 1;
+}
 
 // ---------------------------------------------------------------------
 // 2. Semanas e planos
@@ -366,14 +376,21 @@ if (!db.rowsBack) {
 // essa semana não conta para as 4 semanas do plano.
 let weeksCache = { key: '', set: new Set(), skip: {} };
 function trainedWeeks() {
-  const key = `${db.sessions.length}|${(db.sessions[db.sessions.length - 1] || {}).date || ''}|${todayIso()}|${db.pauseFrom}|${db.settings.startDate}`;
+  const key = `${db.sessions.length}|${(db.sessions[db.sessions.length - 1] || {}).date || ''}|${todayIso()}|${db.pauseFrom}|${db.settings.startDate}|${(db.off || []).join(',')}`;
   if (weeksCache.key !== key) weeksCache = { key, set: new Set(db.sessions.map((x) => isoDate(mondayOf(parseDate(x.date))))), skip: {} };
   return weeksCache;
 }
-// Semana (segunda-feira) sem nenhum treino, já passada e depois de pauseFrom?
+// Semana (segunda-feira) que não conta para o plano (depois de pauseFrom):
+//  - já passada e sem nenhum treino (semana falhada), OU
+//  - de segunda a sexta toda «sem ginásio»: só pausa se fizer parte de um período
+//    com mais de 7 dias seguidos (até 7 dias, a semana conta normalmente, mesmo
+//    sem treinos no ginásio; também vale para semanas futuras já marcadas).
 function isSkippedWeek(mon) {
   const from = db.pauseFrom && db.pauseFrom > db.settings.startDate ? db.pauseFrom : db.settings.startDate;
-  return mon >= from && mon < isoDate(mondayOf(new Date())) && !trainedWeeks().set.has(mon);
+  if (mon < from || trainedWeeks().set.has(mon)) return false;
+  const week = [0, 1, 2, 3, 4].map((k) => addDays(mon, k));
+  if (week.every(isOff)) { const long = offLongDays(); return week.some((d) => long.has(d)); }
+  return mon < isoDate(mondayOf(new Date()));
 }
 function skippedBefore(mon) {
   const c = trainedWeeks();
@@ -1544,7 +1561,7 @@ function missedYesterday(iso = todayIso()) {
   const dow = parseDate(iso).getDay(), y = dow - 1;
   if (isRestDay(dow) || isRestDay(y) || y < 1) return null;
   const yIso = addDays(iso, -1);
-  if ((db.off || []).includes(yIso) || db.sessions.some((x) => x.date === yIso)) return null;
+  if (isOff(yIso) || isOff(iso) || db.sessions.some((x) => x.date === yIso)) return null;
   if ((db.missedAsk || {})[iso]) return null;
   if (db.sessions.some((x) => x.date === iso) || Object.values(db.drafts).some((d) => d.date === iso && draftStarted(d))) return null;
   if (planIndex(yIso) !== planIndex(iso) && !db.plans[planIndex(yIso)]) return null;
@@ -1576,62 +1593,162 @@ function chooseMissed(choice, iso = todayIso()) {
   return m;
 }
 
-// --- DIAS SEM GINÁSIO: a semana reorganiza-se, com prioridade aos músculos que ficavam sem treino ---
+// --- DIAS SEM GINÁSIO (férias, viagem, ginásio fechado): nesses dias há TREINO EM CASA ---
+// O treino em casa segue o tipo de dia do plano, por isso a semana já não é
+// reorganizada (era assim antes: os músculos do dia passavam para outros dias).
+// Não contam como dias falhados. Até 7 dias seguidos sem ginásio não mexem no
+// contador das 4 semanas; mais do que isso, o plano pausa (as semanas inteiras
+// sem ginásio, de segunda a sexta, não contam).
 const LEG_GROUPS = ['Quadríceps', 'Posteriores', 'Glúteos', 'Gémeos', 'Core'];
 const mainGroup = (name) => { const c = exerciseVolume(name); return Object.keys(c).find((g) => c[g] === 1) || null; };
+const OFF_PAUSE_DAYS = 7; // mais do que isto seguido → o plano pausa
+const OFF_MAX_RANGE = 90; // intervalo máximo de uma vez (dias)
+const isOff = (iso) => (db.off || []).includes(iso);
+// Limpa reorganizações antigas da semana (dados de versões anteriores)
 function reorganizeWeek(anyIso) {
   const mon = isoDate(mondayOf(parseDate(anyIso)));
   for (const k of Object.keys(db.overrides)) if (k.startsWith(mon + '|') && db.overrides[k].why === 'off') delete db.overrides[k];
-  const dateOf = (d) => addDays(mon, d - 1);
-  const offDows = [1, 2, 3, 4, 5].filter((d) => (db.off || []).includes(dateOf(d)));
-  if (!offDows.length) return [];
-  const today = todayIso();
-  const doneDates = new Set(db.sessions.map((x) => x.date));
-  const remaining = [1, 2, 3, 4, 5].filter((d) => !offDows.includes(d) && dateOf(d) >= today && !doneDates.has(dateOf(d)));
-  const days = Object.fromEntries(remaining.map((d) => [d, daySlots(d, dateOf(d)).map((s) => ({ ...s }))]));
-  // Músculos já treinados esta semana (feitos) ou que ainda vão ser
-  const covered = new Set();
-  db.sessions.filter((x) => x.date >= mon && x.date <= dateOf(7)).forEach((x) => x.entries.forEach((e) => covered.add(mainGroup(e.exercise))));
-  Object.values(days).flat().forEach((s) => covered.add(mainGroup(s.name)));
-  const moved = [];
-  for (const od of offDows) {
-    for (const s of daySlots(od, dateOf(od))) {
-      const g = mainGroup(s.name);
-      if (!g || covered.has(g)) continue;
-      const legOnly = ['Gémeos', 'Core'].includes(g);
-      const prefer = remaining.filter((d) => (LEG_GROUPS.includes(g) ? LEG_DAYS.includes(d) : !LEG_DAYS.includes(d)));
-      const pool = (prefer.length ? prefer : legOnly ? [] : remaining).filter((d) =>
-        !days[d].some((x) => x.name === s.name || (movementFamily(x.name) && movementFamily(x.name) === movementFamily(s.name))));
-      if (!pool.length) continue;
-      const added = (d) => days[d].filter((x) => x.from).length;
-      const tot = (d) => days[d].reduce((t, x) => t + x.sets, 0);
-      const d = pool.sort((a, b) => added(a) - added(b) || tot(a) - tot(b))[0];
-      const ns = { ...s, id: uid(), role: s.role === 'forca' ? 'hiper' : s.role, sets: Math.min(3, s.sets), from: od, drop: undefined };
-      if (s.role === 'forca') { ns.repMin = 8; ns.repMax = 12; }
-      delete ns.drop;
-      days[d].push(ns); covered.add(g); moved.push({ name: s.name, from: od, to: d });
-      // Mantém o treino em ≤ 20 séries: tira 1 série aos exercícios do fim (sem tirar exercícios,
-      // para nenhum músculo ficar sem treino)
-      while (tot(d) > 20) {
-        const cut = [...days[d]].reverse().find((x) => !x.from && x.role !== 'forca' && x.sets > 2);
-        if (!cut) break;
-        cut.sets--;
-      }
-    }
-  }
-  for (const d of remaining) if (days[d].some((x) => x.from)) {
-    db.overrides[ovKey(dateOf(d), d)] = { slots: sortDay(days[d]), why: 'off', added: days[d].filter((x) => x.from).map((x) => ({ name: x.name, from: x.from })) };
-    for (const k of Object.keys(db.drafts)) if (db.drafts[k].date >= mon && db.drafts[k].dow === d && !draftStarted(db.drafts[k])) delete db.drafts[k];
-  }
-  return moved;
+  return [];
 }
 function toggleOffDay(iso) {
   const set = new Set(db.off || []);
   if (set.has(iso)) set.delete(iso); else set.add(iso);
   db.off = [...set].sort();
-  const moved = reorganizeWeek(iso);
+  reorganizeWeek(iso);
   save();
-  return moved;
+  return [];
+}
+// Marca (on = true) ou tira um intervalo de datas (inclui o fim de semana pelo meio)
+function setOffRange(from, to, on = true) {
+  if (!from) return 0;
+  if (!to || to < from) to = from;
+  const set = new Set(db.off || []);
+  let n = 0;
+  for (let d = from; d <= to && n < OFF_MAX_RANGE; d = addDays(d, 1), n++) { if (on) set.add(d); else set.delete(d); reorganizeWeek(d); }
+  db.off = [...set].sort();
+  save();
+  return n;
+}
+// Períodos seguidos sem ginásio. Um fim de semana pelo meio não os separa
+// (sexta + segunda a sexta seguinte = 1 período de 8 dias).
+function offRuns() {
+  const runs = [];
+  for (const d of [...new Set(db.off || [])].sort()) {
+    const last = runs[runs.length - 1];
+    if (last) {
+      let g = addDays(last.end, 1);
+      while (g < d && isRestDay(parseDate(g).getDay())) g = addDays(g, 1);
+      if (g === d) { last.end = d; last.days.push(d); continue; }
+    }
+    runs.push({ start: d, end: d, days: [d] });
+  }
+  for (const r of runs) { r.len = Math.round((parseDate(r.end) - parseDate(r.start)) / 864e5) + 1; r.long = r.len > OFF_PAUSE_DAYS; }
+  return runs;
+}
+const offRunOf = (iso) => offRuns().find((r) => r.start <= iso && iso <= r.end && r.days.includes(iso)) || null;
+let offLongCache = { key: null, set: new Set() };
+function offLongDays() {
+  const key = (db.off || []).join(',');
+  if (offLongCache.key !== key) offLongCache = { key, set: new Set(offRuns().filter((r) => r.long).flatMap((r) => r.days)) };
+  return offLongCache.set;
+}
+
+// --- TREINO EM CASA (HOME_EX / HOME_DAYS em extras.js) ---
+//   db.homeProg[key]  = { level, target }: nível e meta por série (reps ou s)
+//   db.homeDraft[iso] = { dow, warm: [bool], items: { key: { level, target, sets: [{ v, done }] } } }
+//   db.homeLog        = [{ id, date, dow, dayName, items: [{ key, level, target, sets, met, up }], before }]
+// Todas as séries ≥ meta → a meta sobe (pelo menos +1 rep / +5 s, ou até ao que fizeste);
+// já no máximo do nível → nível seguinte (variante mais difícil ou mais lenta).
+const homeKeys = (dow) => (HOME_DAYS[dow] || []).filter((k) => HOME_EX[k]);
+const homeStep = (lvl) => (lvl.unit === 's' ? 5 : 1);
+const homeUnit = (lvl) => (lvl.unit === 's' ? 's' : 'reps');
+function homeProg(key) {
+  const ex = HOME_EX[key];
+  db.homeProg ||= {};
+  let p = db.homeProg[key];
+  if (!p) {
+    // L-sit e pino: começam no nível em que já estás na calistenia
+    const lv = ex.cali && CALI_BY[ex.cali] ? caliLevel(ex.cali) : 0;
+    p = { level: lv, target: null };
+  }
+  p.level = Math.max(0, Math.min(p.level || 0, ex.levels.length - 1));
+  const lvl = ex.levels[p.level];
+  p.target = Math.max(lvl.min, Math.min(num(p.target) ?? lvl.min, lvl.max));
+  db.homeProg[key] = p;
+  return p;
+}
+function homeAdvance(key, vals) {
+  const ex = HOME_EX[key], p = homeProg(key), lvl = ex.levels[p.level];
+  if (vals.length < lvl.sets || vals.some((v) => v < p.target)) return null;
+  const best = Math.min(...vals);
+  if (p.target >= lvl.max || best >= lvl.max + homeStep(lvl) * 2) {
+    if (!ex.levels[p.level + 1]) return 'max';
+    p.level++; p.target = ex.levels[p.level].min;
+    return 'level';
+  }
+  p.target = Math.min(lvl.max, Math.max(p.target + homeStep(lvl), best));
+  return 'target';
+}
+function homeDraft(iso, dow) {
+  db.homeDraft ||= {};
+  let d = db.homeDraft[iso];
+  if (!d || d.dow !== dow) d = db.homeDraft[iso] = { dow, warm: [], items: {} };
+  return d;
+}
+function homeState(iso, dow, key) {
+  const d = homeDraft(iso, dow), p = homeProg(key), lvl = HOME_EX[key].levels[p.level];
+  let st = d.items[key];
+  if (!st || ((st.level !== p.level || st.target !== p.target) && !st.sets.some((x) => x.done))) st = d.items[key] = { level: p.level, target: p.target, sets: [] };
+  while (st.sets.length < lvl.sets) st.sets.push({ v: '', done: false });
+  return st;
+}
+const homeVals = (st) => st.sets.filter((x) => x.done).map((x) => num(x.v) ?? 0);
+const homeStarted = (iso) => { const d = (db.homeDraft || {})[iso]; return !!d && ((d.warm || []).some(Boolean) || Object.values(d.items).some((st) => st.sets.some((x) => x.done))); };
+const homeDone = (iso) => (db.homeLog || []).find((x) => x.date === iso) || null;
+const homeWarmup = (dow) => HOME_WARMUP[DAY_TYPE[dow] || 'upper'] || [];
+// Segundos por rep a partir do tempo (ex. 4-1-1 → 6 s; X conta 1 s)
+const repSecs = (lvl) => (lvl.tempo ? lvl.tempo.split('-').reduce((t, x) => t + (num(x) ?? 1), 0) : 3);
+function homeMinutes(dow) {
+  const secs = homeKeys(dow).reduce((t, k) => {
+    const lvl = HOME_EX[k].levels[homeProg(k).level], tg = homeProg(k).target;
+    const work = (lvl.unit === 's' ? tg : tg * repSecs(lvl)) * (lvl.side ? 2 : 1);
+    return t + lvl.sets * (work + HOME_REST) + 30;
+  }, 0);
+  return Math.round(secs / 60) + 3; // + aquecimento
+}
+function homeFinish(iso, dow) {
+  const d = homeDraft(iso, dow), keys = homeKeys(dow);
+  const before = {};
+  for (const k of keys) before[k] = db.homeProg && db.homeProg[k] ? { ...db.homeProg[k] } : null;
+  const items = [];
+  for (const k of keys) {
+    const st = d.items[k]; if (!st) continue;
+    const vals = homeVals(st); if (!vals.length) continue;
+    const lvl = HOME_EX[k].levels[st.level];
+    const met = vals.length >= lvl.sets && vals.every((v) => v >= st.target);
+    const up = st.level === homeProg(k).level ? homeAdvance(k, vals) : null;
+    items.push({ key: k, level: st.level, target: st.target, sets: vals, met, up });
+  }
+  if (!items.length) return null;
+  const entry = { id: uid(), date: iso, dow, dayName: DAY_NAMES[dow], items, warm: (d.warm || []).filter(Boolean).length, before };
+  db.homeLog = [...(db.homeLog || []).filter((x) => x.date !== iso), entry].sort((a, b) => a.date.localeCompare(b.date));
+  delete db.homeDraft[iso];
+  save();
+  return entry;
+}
+// Desfaz: volta a progressão ao que era e o treino volta a estar por terminar
+function homeUndo(iso) {
+  const e = homeDone(iso); if (!e) return;
+  for (const [k, v] of Object.entries(e.before || {})) { if (v) db.homeProg[k] = v; else delete db.homeProg[k]; }
+  (db.homeDraft ||= {})[iso] = { dow: e.dow, warm: [], items: Object.fromEntries(e.items.map((x) => [x.key, { level: x.level, target: x.target, sets: x.sets.map((v) => ({ v: String(v), done: true })) }])) };
+  db.homeLog = db.homeLog.filter((x) => x !== e);
+  save();
+}
+// Última vez que fez este exercício em casa
+function homeLast(key, before = '9999') {
+  const log = (db.homeLog || []).filter((x) => x.date < before);
+  for (let i = log.length - 1; i >= 0; i--) { const it = log[i].items.find((x) => x.key === key); if (it) return { date: log[i].date, ...it }; }
+  return null;
 }
 
 // --- ALÍVIO AUTOMÁTICO: 2 sessões seguidas com o rendimento a descer em ≥3 exercícios ---
@@ -1757,7 +1874,7 @@ function planBalance(idx) {
   const muscles = Object.keys(VOL_GROUPS).map((g) => ({ g, done: Math.round(done[g] * 10) / 10, planned: Math.round(planned[g] * weeks * 10) / 10, perWeek: Math.round((done[g] / weeks) * 10) / 10 }));
   // Treinos feitos vs planeados (sem os dias sem ginásio)
   const offIn = (db.off || []).filter((d) => d >= start && d < until && !isRestDay(parseDate(d).getDay())).length;
-  const workouts = { done: sessions.length, planned: Math.max(0, weeks * 5 - offIn) };
+  const workouts = { done: sessions.length, planned: Math.max(0, weeks * 5 - offIn), home: (db.homeLog || []).filter((x) => x.date >= start && x.date < until).length };
   // Dias maus: quantos e porquê
   const badList = sessions.filter((x) => x.bad);
   const why = {};
@@ -1811,7 +1928,7 @@ function boostPlan(plan, groups, dows = [1, 2, 3, 4, 5]) {
 }
 function balanceText(b) {
   const L = [`Balanço do plano ${b.n} (${fmtDate(b.start)} – ${fmtDate(addDays(b.end, -1))}, ${b.weeks} ${b.weeks === 1 ? 'semana' : 'semanas'})`];
-  L.push(`Treinos: ${b.workouts.done} de ${b.workouts.planned}`);
+  L.push(`Treinos: ${b.workouts.done} de ${b.workouts.planned}${b.workouts.home ? ` (+ ${b.workouts.home} em casa)` : ''}`);
   L.push(`Dias maus: ${b.bad.n ? `${b.bad.n} (${badWhyText(b.bad)})` : 'nenhum'}`);
   L.push(`Subi: ${b.up.length ? b.up.map((u) => `${u.name} ${u.dw > 0 ? `+${fmtKg(u.dw)} kg` : `+${u.dr} reps`} (${fmtKg(u.from)}→${fmtKg(u.to)} kg)`).join('; ') : 'nada ainda'}`);
   L.push(`Estagnei: ${b.flat.length ? b.flat.map((f) => `${f.name} (${fmtKg(f.w)} kg)`).join('; ') : 'nada'}`);
@@ -2199,14 +2316,85 @@ function overrideNote(dow, iso) {
   if (o.why === 'juntar') return `<div class="hint hint-ctx">Versão curta de ${DIAS[o.from]} + ${DIAS[dow]} (os exercícios principais dos dois, menos 1 série). <button class="link" data-action="unjoin">Desfazer</button></div>`;
   return `<div class="hint hint-ctx">Semana reorganizada (dia sem ginásio): entra ${o.added.map((a) => `${esc(a.name)} (de ${DIAS[a.from]})`).join(', ')}.</div>`;
 }
-function offCard(dow, iso) {
-  const mon = isoDate(mondayOf(parseDate(iso)));
-  const moved = Object.entries(db.overrides).filter(([k, o]) => k.startsWith(mon + '|') && o.why === 'off')
-    .flatMap(([k, o]) => o.added.filter((a) => a.from === dow).map((a) => `${esc(a.name)} → ${DIAS[Number(k.split('|')[1])]}`));
-  return `<div class="card rest-box"><div class="big">🌙</div><h2>Sem ginásio</h2>
-    <p class="muted">${DIAS[dow]}, ${fmtDate(iso)}. ${moved.length ? 'Os músculos que ficavam sem treino esta semana passaram para outros dias:' : 'Os músculos deste dia já são treinados noutros dias da semana.'}</p>
-    ${moved.length ? `<ul class="pr-list" style="text-align:left">${moved.map((x) => `<li>${x}</li>`).join('')}</ul>` : ''}
-    <button class="btn" data-action="off-day" data-iso="${iso}">Afinal vou treinar</button></div>`;
+// Período sem ginásio em texto: «20 dez → 27 dez (8 dias)»
+function offRunText(r) {
+  return r.start === r.end ? fmtDate(r.start, true) : `${fmtDate(r.start, true)} → ${fmtDate(r.end, true)} (${r.len} dias)`;
+}
+const offRunNote = (r) => (r.long
+  ? `Mais de ${OFF_PAUSE_DAYS} dias seguidos: o plano pausa (as semanas sem ginásio de segunda a sexta não contam para as 4 semanas).`
+  : `Até ${OFF_PAUSE_DAYS} dias: não conta como falhado e o plano segue normalmente.`);
+// Formulário «vários dias sem ginásio» (De / Até)
+function offRangeForm(from, id = 'off') {
+  return `<div class="row off-range"><label class="small">De <input type="date" id="${id}-from" value="${from}"></label>
+    <label class="small">Até <input type="date" id="${id}-to" value="${from}"></label>
+    <button class="btn btn-sm btn-primary" data-action="off-range" data-id="${id}">Marcar</button></div>`;
+}
+// TREINO EM CASA: o dia «Sem ginásio», no tipo de dia do plano
+function homeCard(dow, iso) {
+  const run = offRunOf(iso);
+  const done = homeDone(iso);
+  const runTxt = run ? `<p class="small muted" style="margin:6px 0 0">Sem ginásio: ${offRunText(run)}. ${offRunNote(run)}</p>` : '';
+  const back = `<div class="row" style="margin-top:8px;flex-wrap:wrap">
+      <button class="btn btn-sm" data-action="off-day" data-iso="${iso}">Afinal vou ao ginásio</button>
+      ${run && run.days.length > 1 ? `<button class="btn btn-sm btn-ghost" data-action="off-run-del" data-iso="${iso}">Tirar o período todo</button>` : ''}</div>`;
+  const keys = homeKeys(dow);
+  const prim = new Set(), sec = new Set();
+  for (const k of keys) { HOME_EX[k].muscles.forEach((m) => prim.add(m)); (HOME_EX[k].sec || []).forEach((m) => sec.add(m)); }
+  prim.forEach((m) => sec.delete(m));
+  if (done) {
+    const UP = { target: 'meta sobe', level: 'nível seguinte 🌸', max: 'último nível no máximo 🌸' };
+    const rows = done.items.map((it) => {
+      const ex = HOME_EX[it.key], lvl = ex.levels[it.level], p = homeProg(it.key), nl = ex.levels[p.level];
+      const next = `${esc(nl.name)} ${nl.sets} × ${p.target} ${homeUnit(nl)}`;
+      return `<li><b>${esc(lvl.name)}</b>: ${it.sets.join(', ')} ${homeUnit(lvl)}${it.met ? ' ✓' : ''}<br><span class="small muted">${it.up ? `${UP[it.up]} · ` : ''}próxima vez: ${next}</span></li>`;
+    }).join('');
+    return `<div class="card home-card home-done"><div class="row"><h2 style="margin:0">🏠 Treino em casa feito</h2><span class="spacer"></span><span class="tag">${esc(DAY_NAMES[dow])}</span></div>
+      <ul class="pr-list" style="text-align:left">${rows}</ul>
+      <p class="small muted" style="margin:4px 0 0">Progressão à parte do ginásio: não mexe nos teus pesos. A rotina da noite é a mesma de sempre.</p>
+      <div class="row" style="margin-top:8px"><button class="btn btn-sm" data-action="home-undo" data-iso="${iso}">Desfazer e editar</button><button class="btn btn-sm btn-ghost" data-tab="noite">🌙 Rotina da noite</button></div>
+      ${runTxt}</div>`;
+  }
+  const d = homeDraft(iso, dow);
+  const warm = homeWarmup(dow).map((m, i) => `<div class="routine ${d.warm[i] ? 'done' : ''}">
+      <button class="tick" data-action="home-warm" data-iso="${iso}" data-i="${i}" aria-label="Marcar como feito">✓</button>
+      <div class="routine-txt"><b>${esc(m.name)}</b> <span class="dose">${esc(m.dose)}</span><p>${esc(m.desc)}</p></div></div>`).join('');
+  const blocks = keys.map((k) => homeBlock(k, homeState(iso, dow, k), iso)).join('');
+  return `<div class="card home-card"><div class="row"><h2 style="margin:0">🏠 Treino em casa · ${esc(DAY_NAMES[dow])}</h2><span class="spacer"></span><span class="tag">≈${homeMinutes(dow)} min</span></div>
+      <div class="today-card" style="margin-top:8px">${bodySvg(prim, sec)}<div><p class="small" style="margin:0">Dia sem ginásio: treino só com o peso do corpo e coisas de casa (cadeiras, mesa robusta, porta, toalha, mochila com livros, cama, degrau). Descanso ~${HOME_REST} s entre séries.</p>
+      <p class="small muted" style="margin:6px 0 0">Cada exercício tem a sua meta. Todas as séries na meta → da próxima vez a meta sobe; no máximo do nível passas para uma variante mais difícil ou mais lenta. Não mexe nos pesos do ginásio.</p></div></div>
+      ${runTxt}${back}</div>
+    <div class="card routine-card"><div class="row"><h2 style="margin:0">Aquecimento</h2><span class="spacer"></span><span class="tag">~3 min · sem material</span></div>${warm}</div>
+    ${blocks}
+    <button class="btn btn-primary btn-block" data-action="home-finish" data-iso="${iso}">Terminar treino em casa</button>
+    <p class="small muted" style="text-align:center">A rotina da noite é a mesma de sempre (separador Noite).</p>`;
+}
+// Um exercício do treino em casa: nível, variante, meta de hoje, séries a registar
+function homeBlock(key, st, iso) {
+  const ex = HOME_EX[key], lvl = ex.levels[st.level], n = ex.levels.length, unit = homeUnit(lvl), hold = lvl.unit === 's';
+  const data = `data-key="${key}" data-iso="${iso}"`;
+  const rows = st.sets.map((x, j) => `<div class="set cali-set home-set ${x.done ? 'done' : ''}" data-home="${key}" data-iso="${iso}" data-j="${j}">
+      <span class="n">${j + 1}</span>
+      <div class="inp"><input type="text" inputmode="numeric" data-home-v value="${esc(x.v)}" placeholder="${st.target}" aria-label="${hold ? 'Segundos' : 'Repetições'} série ${j + 1}"><span>${unit}</span></div>
+      ${hold ? `<button class="btn btn-sm play" data-action="home-timer" ${data} data-j="${j}">▶ ${st.target} s</button>` : '<span></span>'}
+      <button class="check" data-action="home-tick" ${data} data-j="${j}" aria-label="Marcar série ${j + 1} como feita">✓</button>
+    </div>`).join('');
+  const last = homeLast(key, iso);
+  const lastTxt = last ? `<p class="small muted" style="margin:4px 0 0">Última vez (${fmtDate(last.date)}${last.level !== st.level ? `, ${esc(ex.levels[last.level].name)}` : ''}): ${last.sets.join(', ')} ${homeUnit(ex.levels[last.level])}${last.met ? ' · meta cumprida ✓' : ''}</p>` : '';
+  const nxt = ex.levels[st.level + 1];
+  const goal = st.target < lvl.max
+    ? `Meta de hoje: ${lvl.sets} × ${st.target} ${unit}${lvl.side ? ' por lado' : ''}. Todas na meta → próxima vez ${Math.min(lvl.max, st.target + homeStep(lvl))}+.`
+    : nxt ? `Meta de hoje: ${lvl.sets} × ${st.target} ${unit}${lvl.side ? ' por lado' : ''} (máximo deste nível). Todas na meta → próxima vez: ${esc(nxt.name)}.`
+      : `Último nível: ${lvl.sets} × ${st.target} ${unit}${lvl.side ? ' por lado' : ''}. Continua a fazer as reps mais limpas e controladas.`;
+  return `<div class="card cali home-ex" data-home-block="${key}">
+    <div class="row cali-head"><span class="tag">${esc(ex.title)}</span><span class="small muted">nível ${st.level + 1}/${n}</span><span class="spacer"></span>
+      <button class="btn btn-sm btn-ghost" data-action="home-level" ${data} data-to="${st.level - 1}" ${st.level ? '' : 'disabled'} aria-label="Nível anterior">◀</button>
+      <button class="btn btn-sm btn-ghost" data-action="home-level" ${data} data-to="${st.level + 1}" ${st.level < n - 1 ? '' : 'disabled'} aria-label="Nível seguinte">▶</button></div>
+    <h3 style="margin:6px 0 2px">${esc(lvl.name)} <span class="dose">${lvl.sets} × ${lvl.min}–${lvl.max} ${unit}${lvl.side ? ' por lado' : ''}</span>${lvl.tempo ? ` <span class="tag tag-tempo">tempo ${lvl.tempo}</span>` : ''}</h3>
+    <p class="small" style="margin:0 0 4px">${esc(lvl.desc)}</p>
+    <p class="small muted" style="margin:0 0 6px">${goal} ${esc(ex.where)}.</p>
+    ${ex.wrists ? '<p class="small muted" style="margin:0 0 6px">Aquece bem os pulsos antes (1 min).</p>' : ''}
+    ${rows}${lastTxt}
+  </div>`;
 }
 // Botão «Dia mau» (no treino, no ecrã de treino concluído e no histórico).
 // id = 'draft' (treino em curso) ou o id da sessão guardada.
@@ -2274,7 +2462,10 @@ function renderTreino() {
 
   const dayIso = dateOfDow(dow);
   const banners = planBanners(dow, todayDow);
-  if ((db.off || []).includes(dayIso)) { view.innerHTML = `<div class="chips">${chips}</div>${banners}${offCard(dow, dayIso)}`; return; }
+  if (isOff(dayIso)) {
+    setHeader(`${dow === todayDow ? 'Hoje' : DIAS[dow]} · Treino em casa`, `${DIAS[todayDow]}, ${fmtDate(iso)}`);
+    view.innerHTML = `<div class="chips">${chips}</div>${banners}${homeCard(dow, dayIso)}`; return;
+  }
   const slots = daySlots(dow, iso);
   const { prim, sec } = dayMuscles(slots);
   const totalSets = slots.reduce((t, s) => t + s.sets, 0) + caliSetsOf(dow);
@@ -2311,7 +2502,10 @@ function renderTreino() {
     ${stretchCard(plan.stretch[dow] || [], draft)}
     ${CARDIO_DAYS.includes(dow) ? cardioCard(draft) : ''}
     <button class="btn btn-primary btn-block" data-action="finish">Terminar treino</button>
-    ${draftStarted(draft) ? '' : `<button class="btn btn-ghost btn-block" data-action="off-day" data-iso="${dayIso}">🚫 Sem ginásio neste dia (${DIAS[dow].toLowerCase()})</button>`}
+    ${draftStarted(draft) ? '' : `<div class="card off-ask"><b>Sem ginásio?</b> <span class="small muted">Férias, viagem, ginásio fechado: nesses dias há um treino em casa, sem material.</span>
+      <div class="row" style="margin-top:8px;flex-wrap:wrap"><button class="btn btn-sm" data-action="off-day" data-iso="${dayIso}">🏠 Sem ginásio ${dow === todayDow ? 'hoje' : `na ${DIAS[dow].toLowerCase()}`}</button>
+      <button class="btn btn-sm btn-ghost" data-action="off-range-open">🧳 Vários dias…</button></div>
+      ${ui.offRange ? offRangeForm(dayIso, 'offd') : ''}</div>`}
     <p class="small muted" style="text-align:center">Tudo o que escreves fica guardado automaticamente.</p>`;
 }
 
@@ -2915,13 +3109,13 @@ function volumeCard(plan) {
 }
 
 function offDaysCard(plan) {
-  const list = (db.off || []).filter((d) => d >= addDays(todayIso(), -7));
+  const runs = offRuns().filter((r) => r.end >= addDays(todayIso(), -7));
   const boost = plan.boost ? Object.entries(plan.boost).map(([g, n]) => `${g} +${n}`).join(', ') : '';
-  return `<div class="card">
+  return `<div class="card" id="sem-ginasio">
     <h2>Dias sem ginásio</h2>
-    <p class="small muted" style="margin-top:0">Testes, férias… A semana reorganiza-se: os músculos que ficavam sem treino passam para os outros dias. Uma semana inteira sem treinos não conta para as 4 semanas do plano.</p>
-    <div class="row"><input type="date" id="off-date" min="${todayIso()}"><button class="btn btn-sm" data-action="off-add">Marcar</button></div>
-    ${list.length ? `<ul class="pr-list">${list.map((d) => `<li>${fmtDate(d, true)} <button class="link" data-action="off-del" data-iso="${d}">tirar</button></li>`).join('')}</ul>` : ''}
+    <p class="small muted" style="margin-top:0">Férias, viagem, ginásio fechado… Nesses dias, em vez do treino normal, há um <b>treino em casa</b> (~30–40 min, sem material) do mesmo tipo de dia. Não contam como falhados. Até ${OFF_PAUSE_DAYS} dias seguidos não mexem no plano de 4 semanas; mais do que isso, o plano pausa.</p>
+    ${offRangeForm(todayIso(), 'off')}
+    ${runs.length ? `<ul class="pr-list">${runs.map((r) => `<li>${offRunText(r)} ${r.long ? '<span class="tag">plano pausa</span>' : ''} <button class="link" data-action="off-run-del" data-iso="${r.start}">tirar</button></li>`).join('')}</ul>` : ''}
     ${boost || (plan.swappedStagnant || []).length ? `<p class="small" style="margin:10px 0 0"><b>Do balanço do plano anterior:</b> ${boost ? `mais séries para ${boost}.` : ''} ${(plan.swappedStagnant || []).length ? `Trocados (estagnaste): ${plan.swappedStagnant.map(esc).join(', ')}.` : ''}</p>` : ''}
   </div>`;
 }
@@ -3208,7 +3402,7 @@ function openBalance(idx) {
         <p class="small muted" style="margin:2px 0 0">${fmtDate(b.start)} – ${fmtDate(addDays(b.end, -1))} · ${b.weeks} ${b.weeks === 1 ? 'semana' : 'semanas'}${b.finished ? '' : ' (até hoje)'}</p></div>
         <span class="spacer"></span><button class="btn btn-sm" data-close>Fechar</button></div>
       <div class="stats" style="margin:10px 0 4px">
-        <div class="stat"><b>${b.workouts.done}/${b.workouts.planned}</b><span>treinos</span></div>
+        <div class="stat"><b>${b.workouts.done}/${b.workouts.planned}</b><span>treinos${b.workouts.home ? ` · +${b.workouts.home} em casa` : ''}</span></div>
         <div class="stat"><b>${b.body ? `${b.body.diff >= 0 ? '+' : ''}${fmtKg(b.body.diff)} kg` : '—'}</b><span>peso corporal</span></div>
         <div class="stat"><b>${b.mobility.days}/${b.mobility.of}</b><span>dias mobilidade</span></div>
       </div>
@@ -3364,23 +3558,71 @@ main.addEventListener('click', (ev) => {
   }
   if (a === 'unjoin') { delete db.overrides[ovKey(iso, ui.dow)]; for (const k of Object.keys(db.drafts)) if (db.drafts[k].date === iso && db.drafts[k].dow === ui.dow && !draftStarted(db.drafts[k])) delete db.drafts[k]; save(); render(); return; }
   if (a === 'off-day') {
-    const d = el.dataset.iso, was = (db.off || []).includes(d);
-    if (!was && !confirm(`Sem ginásio a ${fmtDate(d, true)}?\n\nA semana é reorganizada: os músculos que ficavam sem treino passam para os outros dias.`)) return;
-    const moved = toggleOffDay(d);
-    render();
-    toast(was ? 'Dia de treino outra vez' : moved.length ? `Reorganizado: ${moved.map((x) => x.name).join(', ')}` : 'Dia sem ginásio marcado');
+    const d = el.dataset.iso, was = isOff(d);
+    if (was && homeStarted(d) && !confirm('Já começaste o treino em casa. Voltar ao treino do ginásio neste dia?')) return;
+    toggleOffDay(d);
+    render(); window.scrollTo(0, 0);
+    toast(was ? 'Dia de ginásio outra vez' : 'Sem ginásio: treino em casa 🏠');
     return;
   }
+  if (a === 'off-range-open') { ui.offRange = !ui.offRange; render(); return; }
+  if (a === 'off-range') {
+    const id = el.dataset.id, from = $(`#${id}-from`).value, to = $(`#${id}-to`).value || from;
+    if (!from) return toast('Escolhe a data de início');
+    if (to < from) return toast('A data final é antes da inicial');
+    if (Math.round((parseDate(to) - parseDate(from)) / 864e5) + 1 > OFF_MAX_RANGE) return toast(`No máximo ${OFF_MAX_RANGE} dias de cada vez`);
+    setOffRange(from, to, true);
+    ui.offRange = false;
+    const r = offRunOf(from);
+    render();
+    toast(r && r.long ? `Sem ginásio ${r.len} dias: o plano pausa 🧳` : 'Sem ginásio marcado: treino em casa 🏠');
+    return;
+  }
+  if (a === 'off-run-del') {
+    const r = offRunOf(el.dataset.iso);
+    if (r) { for (const d of r.days) if (isOff(d)) toggleOffDay(d); }
+    render(); toast('Dias sem ginásio tirados'); return;
+  }
+  if (a === 'home-warm') {
+    const d = homeDraft(el.dataset.iso, ui.dow), i = Number(el.dataset.i);
+    d.warm[i] = !d.warm[i]; el.closest('.routine').classList.toggle('done', d.warm[i]); save(); return;
+  }
+  if (a === 'home-tick' || a === 'home-timer') {
+    unlockAudio();
+    const { key } = el.dataset, iso2 = el.dataset.iso, j = Number(el.dataset.j);
+    const st = homeState(iso2, ui.dow, key), lvl = HOME_EX[key].levels[st.level], x = st.sets[j];
+    const done = (val) => { x.done = true; if (x.v === '' || val !== undefined) x.v = String(val ?? st.target); save(); render(); };
+    if (a === 'home-timer') {
+      startTimer(st.target, `${lvl.name} · série ${j + 1}`, { onDone: () => { done(x.v === '' ? st.target : undefined); startTimer(HOME_REST, 'Descanso'); } });
+      return;
+    }
+    if (x.done) { x.done = false; save(); render(); return; }
+    done();
+    startTimer(st.sets.some((y) => !y.done) ? HOME_REST : 90, st.sets.some((y) => !y.done) ? 'Descanso' : 'Próx. exercício');
+    return;
+  }
+  if (a === 'home-level') {
+    const { key } = el.dataset, ex = HOME_EX[key], to = Number(el.dataset.to);
+    if (to < 0 || to >= ex.levels.length) return;
+    db.homeProg[key] = { level: to, target: ex.levels[to].min };
+    const d = (db.homeDraft || {})[el.dataset.iso];
+    if (d && d.items[key] && !d.items[key].sets.some((y) => y.done)) delete d.items[key];
+    else if (d && d.items[key]) d.items[key] = { level: to, target: ex.levels[to].min, sets: d.items[key].sets.map((y) => ({ ...y })) };
+    save(); render(); toast(`${ex.title}: ${ex.levels[to].name}`); return;
+  }
+  if (a === 'home-finish') {
+    const e = homeFinish(el.dataset.iso, ui.dow);
+    if (!e) return toast('Marca pelo menos uma série ✓');
+    render(); window.scrollTo(0, 0);
+    const ups = e.items.filter((x) => x.up === 'level').length;
+    toast(ups ? `Treino em casa feito 🌸 ${ups} ${ups > 1 ? 'exercícios sobem' : 'exercício sobe'} de nível` : 'Treino em casa feito 🌸');
+    return;
+  }
+  if (a === 'home-undo') { homeUndo(el.dataset.iso); render(); return; }
   if (a === 'deload-start') { startDeload(); render(); toast('Semana leve: −1 série e −10% 🌿'); return; }
   if (a === 'deload-no') { db.deloadDismissed = (db.sessions[db.sessions.length - 1] || {}).date || todayIso(); save(); render(); return; }
   if (a === 'deload-stop') { db.deload = { ...db.deload, end: addDays(todayIso(), -1) }; for (const k of Object.keys(db.drafts)) if (!draftStarted(db.drafts[k])) delete db.drafts[k]; save(); render(); return; }
   if (a === 'balance') { openBalance(Number(el.dataset.idx)); return; }
-  if (a === 'off-add') {
-    const v = $('#off-date').value;
-    if (!v) return toast('Escolhe uma data');
-    if (!(db.off || []).includes(v)) toggleOffDay(v);
-    render(); toast('Dia sem ginásio marcado'); return;
-  }
   if (a === 'off-del') { toggleOffDay(el.dataset.iso); render(); return; }
   if (a === 'ramp-tick') {
     const d = getDraft(iso, ui.dow), k = Number(el.dataset.k);
@@ -3607,6 +3849,11 @@ main.addEventListener('input', (ev) => {
   const inp = ev.target;
   if (inp.dataset.note !== undefined) { db.notes[inp.dataset.note] = inp.value; save(); return; }
   if (inp.dataset.cardio) { getDraft(todayIso(), ui.dow).cardio.min = inp.value.trim(); save(); return; }
+  if (inp.dataset.homeV !== undefined) {
+    const row = inp.closest('.home-set');
+    homeState(row.dataset.iso, ui.dow, row.dataset.home).sets[Number(row.dataset.j)].v = inp.value.trim();
+    save(); return;
+  }
   if (inp.dataset.caliV !== undefined) {
     const row = inp.closest('.cali-set'), ctx = row.dataset.ctx, iso2 = row.dataset.iso;
     const st = caliState(caliHolder(ctx, iso2), row.dataset.cali);

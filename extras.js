@@ -202,3 +202,185 @@ const CALI = [
 ];
 const CALI_REST = 60; // descanso entre séries de calistenia (s)
 const WRIST_WARMUP = { name: 'Aquecimento de pulsos', secs: 60, dose: '1 min', desc: 'Roda os pulsos nos dois sentidos. Depois, de quatro apoios com as mãos no chão (dedos para a frente, para os lados e para trás), balança o corpo devagar para a frente e para trás.' };
+
+// =====================================================================
+// TREINO EM CASA (dias «Sem ginásio»: férias, viagem, ginásio fechado).
+// ~30–40 min, SEM material de ginásio: só o peso do corpo e coisas que há
+// em qualquer casa (cadeiras, mesa robusta, porta, toalha, mochila com
+// livros, cama, degrau/escada). Sem hip thrust/glute bridge nem walking
+// lunges. Sem dobradiça com carga (lombar): a remada com mochila é feita
+// com uma mão apoiada numa cadeira.
+// Cada exercício tem níveis (variante mais difícil ou mais lenta). Dentro
+// de um nível a meta sobe 1 rep (ou 5 s) por série sempre que todas as
+// séries a cumprem; ao chegar ao máximo do nível passa ao nível seguinte.
+// Esta progressão é à parte: não mexe nos pesos do ginásio.
+//   cali = começa no mesmo nível da calistenia do ginásio (L-sit, pino),
+//          porque os níveis são os mesmos.
+// =====================================================================
+const HOME_REST = 60; // descanso entre séries em casa (s)
+const HOME_EX = {
+  pushup: {
+    title: 'Flexões', muscles: ['chest', 'triceps'], sec: ['shoulders'], where: 'Chão (e uma mesa ou cadeira)',
+    levels: [
+      { name: 'Flexões inclinadas na mesa', sets: 3, min: 10, max: 20, unit: 'reps', tempo: '2-0-1', desc: 'Mãos na beira de uma mesa robusta (encostada à parede), corpo direito dos calcanhares à cabeça. Desce até o peito quase tocar e empurra.' },
+      { name: 'Flexões', sets: 3, min: 8, max: 15, unit: 'reps', tempo: '2-0-1', desc: 'Mãos um pouco mais largas que os ombros, cotovelos a ~45° do corpo, abdominal e glúteos apertados. Peito quase ao chão.' },
+      { name: 'Flexões lentas', sets: 3, min: 8, max: 12, unit: 'reps', tempo: '3-1-1', desc: 'Como as flexões normais, mas desces em 3 s e paras 1 s com o peito perto do chão.' },
+      { name: 'Flexões com pés elevados', sets: 3, min: 8, max: 15, unit: 'reps', tempo: '2-0-1', desc: 'Pés numa cadeira ou na cama, mãos no chão. Mais peso nos braços e mais peito de cima. Corpo sempre direito.' },
+      { name: 'Flexões archer', sets: 3, min: 4, max: 10, unit: 'reps', side: true, tempo: '2-0-1', desc: 'Mãos bem afastadas. Desce para um lado, com esse braço a dobrar e o outro quase esticado; sobe e troca. Conta reps por lado.' },
+    ],
+  },
+  diamond: {
+    title: 'Flexões diamante', muscles: ['triceps', 'chest'], sec: ['shoulders'], where: 'Chão (e uma mesa)',
+    levels: [
+      { name: 'Flexões diamante inclinadas na mesa', sets: 3, min: 8, max: 15, unit: 'reps', tempo: '2-0-1', desc: 'Mãos juntas na beira da mesa, polegares e indicadores a formar um diamante. Cotovelos junto ao corpo.' },
+      { name: 'Flexões diamante', sets: 3, min: 6, max: 12, unit: 'reps', tempo: '2-0-1', desc: 'No chão, mãos em diamante debaixo do peito. Cotovelos para trás, junto às costelas.' },
+      { name: 'Flexões diamante lentas', sets: 3, min: 6, max: 10, unit: 'reps', tempo: '3-1-1', desc: 'Desce em 3 s, pausa 1 s em baixo e empurra.' },
+      { name: 'Flexões diamante com pés elevados', sets: 3, min: 6, max: 12, unit: 'reps', tempo: '2-0-1', desc: 'Pés numa cadeira ou na cama, mãos em diamante no chão.' },
+    ],
+  },
+  pike: {
+    title: 'Pike push-ups', muscles: ['shoulders'], sec: ['triceps'], where: 'Chão (e uma cadeira)',
+    levels: [
+      { name: 'Pike push-ups', sets: 3, min: 6, max: 12, unit: 'reps', tempo: '2-0-1', desc: 'Anca bem alta (V invertido), mãos à largura dos ombros. Dobra os cotovelos e leva a cabeça ao chão, à frente das mãos; empurra.' },
+      { name: 'Pike push-ups lentas', sets: 3, min: 6, max: 10, unit: 'reps', tempo: '3-1-1', desc: 'Como as pike push-ups, mas desces em 3 s e paras 1 s perto do chão.' },
+      { name: 'Pike push-ups com pés na cadeira', sets: 3, min: 5, max: 10, unit: 'reps', tempo: '2-0-1', desc: 'Pés numa cadeira, anca por cima dos ombros, tronco quase na vertical. Leva a cabeça ao chão à frente das mãos.' },
+      { name: 'Pike push-ups com pés na cadeira, lentas', sets: 3, min: 5, max: 8, unit: 'reps', tempo: '3-1-1', desc: 'Pés na cadeira, desce em 3 s e pausa 1 s em baixo.' },
+    ],
+  },
+  dips: {
+    title: 'Dips entre duas cadeiras', muscles: ['triceps', 'chest'], sec: ['shoulders'], where: '2 cadeiras robustas, sem rodas, encostadas a uma parede ou presas',
+    levels: [
+      { name: 'Dips entre cadeiras com os pés no chão', sets: 3, min: 8, max: 15, unit: 'reps', tempo: '2-0-1', desc: 'Duas cadeiras de costas uma para a outra, mãos nos encostos ou nos assentos. Pés no chão à frente para ajudar; desce até os cotovelos a 90°, ombros para baixo.' },
+      { name: 'Dips entre cadeiras', sets: 3, min: 6, max: 12, unit: 'reps', tempo: '2-0-1', desc: 'Joelhos dobrados e pés no ar, corpo um pouco inclinado à frente. Desce até 90° nos cotovelos e empurra até esticar.' },
+      { name: 'Dips entre cadeiras lentos', sets: 3, min: 6, max: 10, unit: 'reps', tempo: '3-1-1', desc: 'Desce em 3 s e pausa 1 s em baixo, sem deixar os ombros subir.' },
+      { name: 'Dips entre cadeiras com mochila', sets: 3, min: 6, max: 12, unit: 'reps', tempo: '2-0-1', desc: 'Com uma mochila com livros às costas. Põe mais livros quando chegares ao máximo.' },
+    ],
+  },
+  tablerow: {
+    title: 'Remada invertida debaixo da mesa', muscles: ['upperback', 'lats'], sec: ['biceps', 'rear'], where: 'Mesa robusta (de madeira maciça, que não vire)',
+    levels: [
+      { name: 'Remada invertida com joelhos dobrados', sets: 3, min: 8, max: 15, unit: 'reps', tempo: '2-1-2', desc: 'Deitado debaixo da mesa, agarra a beira com as mãos à largura dos ombros. Joelhos dobrados, pés no chão; puxa o peito à mesa juntando as omoplatas. Testa antes se a mesa não levanta.' },
+      { name: 'Remada invertida com pernas esticadas', sets: 3, min: 8, max: 15, unit: 'reps', tempo: '2-1-2', desc: 'Corpo direito dos calcanhares aos ombros, glúteos apertados. Puxa o peito à beira da mesa.' },
+      { name: 'Remada invertida com pausa em cima', sets: 3, min: 6, max: 12, unit: 'reps', tempo: '2-2-3', desc: 'Pernas esticadas. Pausa 2 s em cima com as omoplatas juntas e desce em 3 s.' },
+      { name: 'Remada invertida com pés numa cadeira', sets: 3, min: 6, max: 12, unit: 'reps', tempo: '2-1-2', desc: 'Calcanhares numa cadeira, corpo direito e na horizontal. A mais difícil.' },
+    ],
+  },
+  doorrow: {
+    title: 'Remada com toalha na porta', muscles: ['upperback', 'rear'], sec: ['biceps', 'lats'], where: 'Porta fechada (à chave) e uma toalha de banho',
+    levels: [
+      { name: 'Remada com toalha na porta', sets: 3, min: 10, max: 15, unit: 'reps', tempo: '2-1-2', desc: 'Dá um nó numa ponta da toalha, passa-o para o outro lado e fecha a porta à chave (o nó fica preso). Fica do lado para onde a porta abre para longe de ti: ao puxar, ela encosta ao batente. Agarra as duas pontas, pés perto da porta, inclina-te para trás e puxa o peito às mãos.' },
+      { name: 'Remada com toalha mais inclinado', sets: 3, min: 10, max: 15, unit: 'reps', tempo: '2-1-2', desc: 'Pés mais perto da porta, corpo mais inclinado para trás: mais peso. Omoplatas juntas em cima.' },
+      { name: 'Remada com toalha lenta', sets: 3, min: 8, max: 12, unit: 'reps', tempo: '2-2-3', desc: 'Bem inclinado. Pausa 2 s em cima e desce em 3 s.' },
+      { name: 'Remada com toalha a um braço', sets: 3, min: 6, max: 12, unit: 'reps', side: true, tempo: '2-1-2', desc: 'Uma mão nas duas pontas da toalha, o outro braço livre. Não deixes o corpo rodar. Reps por lado.' },
+    ],
+  },
+  bagrow: {
+    title: 'Remada com mochila', muscles: ['lats', 'upperback'], sec: ['biceps', 'rear'], where: 'Mochila com livros e uma cadeira ou a cama',
+    levels: [
+      { name: 'Remada com mochila apoiado numa cadeira', sets: 3, min: 10, max: 15, unit: 'reps', side: true, tempo: '2-1-2', desc: 'Mão e joelho do mesmo lado numa cadeira ou na beira da cama, costas direitas e apoiadas (sem dobrar a lombar com peso). Puxa a mochila pela alça até à anca, cotovelo junto ao corpo.' },
+      { name: 'Remada com mochila com pausa', sets: 3, min: 10, max: 15, unit: 'reps', side: true, tempo: '2-2-3', desc: 'Igual, com pausa de 2 s em cima e descida em 3 s.' },
+      { name: 'Remada com mochila mais pesada', sets: 3, min: 8, max: 15, unit: 'reps', side: true, tempo: '2-1-2', desc: 'Põe mais livros na mochila (ou uma 2.ª mochila). Mantém as costas direitas e apoiadas.' },
+    ],
+  },
+  ytw: {
+    title: 'Superman / Y-T-W', muscles: ['upperback', 'rear'], sec: ['lowerback', 'traps'], where: 'Chão e uma toalha',
+    levels: [
+      { name: 'Superman com pausa', sets: 3, min: 8, max: 15, unit: 'reps', tempo: '1-2-1', desc: 'Deitado de barriga para baixo, braços esticados à frente. Levanta braços, peito e pernas ao mesmo tempo, sem dobrar o pescoço; pausa 2 s.' },
+      { name: 'Y-T-W deitado', sets: 3, min: 5, max: 10, unit: 'reps', tempo: '1-2-1', desc: 'Testa numa toalha, polegares para cima. Cada rep = Y + T + W, apertando as omoplatas e com pausa de 2 s em cima.' },
+      { name: 'Y-T-W com pausa longa', sets: 3, min: 5, max: 8, unit: 'reps', tempo: '1-4-1', desc: 'Como o Y-T-W, mas aguentas 4 s em cada posição.' },
+    ],
+  },
+  bulgarian: {
+    title: 'Bulgarian split squat', muscles: ['quads', 'glutes'], sec: ['adductors'], where: 'Uma cadeira (encostada à parede)',
+    levels: [
+      { name: 'Bulgarian split squat na cadeira', sets: 3, min: 8, max: 15, unit: 'reps', side: true, tempo: '2-0-1', desc: 'Peito do pé de trás no assento da cadeira, pé da frente afastado. Desce até o joelho de trás quase tocar no chão, tronco direito. Reps por perna.' },
+      { name: 'Bulgarian split squat lento', sets: 3, min: 8, max: 12, unit: 'reps', side: true, tempo: '3-1-1', desc: 'Desce em 3 s e pausa 1 s em baixo.' },
+      { name: 'Bulgarian split squat com mochila', sets: 3, min: 8, max: 12, unit: 'reps', side: true, tempo: '3-1-1', desc: 'Com a mochila com livros às costas (ou abraçada ao peito). Põe mais livros quando chegares ao máximo.' },
+    ],
+  },
+  slowsquat: {
+    title: 'Agachamento lento', muscles: ['quads', 'glutes'], sec: ['adductors'], where: 'Chão',
+    levels: [
+      { name: 'Agachamento lento', sets: 3, min: 10, max: 20, unit: 'reps', tempo: '4-1-1', desc: 'Pés à largura dos ombros. Desce em 4 s até onde for confortável com o peito alto, pausa 1 s em baixo e sobe em 1 s.' },
+      { name: 'Agachamento lento com pausa longa', sets: 3, min: 10, max: 15, unit: 'reps', tempo: '5-2-1', desc: 'Desce em 5 s e fica 2 s em baixo, sem perder a tensão.' },
+      { name: 'Agachamento lento com mochila', sets: 3, min: 10, max: 15, unit: 'reps', tempo: '4-1-1', desc: 'Mochila com livros abraçada ao peito, cotovelos para baixo.' },
+      { name: 'Agachamento 1½ com mochila', sets: 3, min: 8, max: 12, unit: 'reps', tempo: '4-1-1', desc: 'Desce, sobe até meio, volta a descer e sobe até ao fim = 1 rep. Mochila ao peito.' },
+    ],
+  },
+  stepup: {
+    title: 'Step-ups', muscles: ['quads', 'glutes'], sec: ['hamstrings'], where: 'Cadeira robusta (encostada à parede) ou degrau da escada',
+    levels: [
+      { name: 'Step-ups num degrau', sets: 3, min: 10, max: 15, unit: 'reps', side: true, tempo: '1-0-3', desc: 'Pé inteiro no degrau (ou 2 degraus). Sobe empurrando com essa perna, sem impulso da de baixo; desce em 3 s. Reps por perna.' },
+      { name: 'Step-ups na cadeira', sets: 3, min: 8, max: 12, unit: 'reps', side: true, tempo: '1-0-3', desc: 'Na cadeira (mais alto). Tronco ligeiramente à frente, a perna de cima é que trabalha; desce devagar.' },
+      { name: 'Step-ups na cadeira com mochila', sets: 3, min: 8, max: 12, unit: 'reps', side: true, tempo: '1-0-3', desc: 'Com a mochila com livros às costas.' },
+    ],
+  },
+  nordic: {
+    title: 'Nordic curl assistido', muscles: ['hamstrings'], sec: ['calves'], where: 'Cama (pés presos debaixo) e uma almofada para os joelhos',
+    levels: [
+      { name: 'Nordic curl parcial', sets: 3, min: 4, max: 8, unit: 'reps', tempo: '3-0-X', desc: 'Joelhos numa almofada, calcanhares presos debaixo da cama (ou alguém a segurar). Corpo direito dos joelhos à cabeça, glúteos apertados (não dobres a anca). Inclina para a frente em 3 s até onde controlas e volta; usa as mãos para subir.' },
+      { name: 'Nordic curl negativo', sets: 3, min: 4, max: 8, unit: 'reps', tempo: '5-0-X', desc: 'Desce em 5 s até ao chão, apara-te com as mãos e empurra para voltar a subir.' },
+      { name: 'Nordic curl com pouca ajuda', sets: 3, min: 3, max: 6, unit: 'reps', tempo: '4-0-2', desc: 'Desce em 4 s e sobe com os posteriores, com o mínimo de empurrão das mãos.' },
+    ],
+  },
+  calf: {
+    title: 'Gémeos num degrau', muscles: ['calves'], sec: [], where: 'Degrau ou escada (segura-te ao corrimão)',
+    levels: [
+      { name: 'Gémeos num degrau, dois pés', sets: 3, min: 15, max: 25, unit: 'reps', tempo: '2-2-1', desc: 'Pontas dos pés no degrau. Desce o calcanhar devagar até alongar, pausa 2 s em baixo e sobe até ao máximo.' },
+      { name: 'Gémeos num degrau, um pé', sets: 3, min: 10, max: 20, unit: 'reps', side: true, tempo: '2-2-1', desc: 'Só com um pé no degrau, o outro atrás. Pausa 2 s em baixo. Reps por perna.' },
+      { name: 'Gémeos a um pé com mochila', sets: 3, min: 10, max: 15, unit: 'reps', side: true, tempo: '2-2-1', desc: 'Um pé, com a mochila com livros às costas.' },
+    ],
+  },
+  lsit: {
+    title: 'L-sit entre duas cadeiras', muscles: ['abs'], sec: ['triceps'], cali: 'lsit', where: '2 cadeiras robustas encostadas a uma parede',
+    levels: [
+      { name: 'Suporte de braços esticados', sets: 3, min: 10, max: 20, unit: 's', desc: 'Mãos nos assentos das duas cadeiras, braços esticados, ombros para baixo. Levanta os pés do chão e aguenta.' },
+      { name: 'Tuck sit', sets: 3, min: 8, max: 15, unit: 's', desc: 'Em suporte, sobe os joelhos dobrados até à altura da anca e aguenta. Costas direitas.' },
+      { name: 'L-sit com uma perna esticada', sets: 3, min: 5, max: 10, unit: 's', desc: 'Uma perna esticada à frente e a outra dobrada. Troca de perna em cada série.' },
+      { name: 'L-sit', sets: 3, min: 5, max: 15, unit: 's', desc: 'As duas pernas esticadas à frente à altura da anca. Braços esticados e ombros para baixo.' },
+    ],
+  },
+  handstand: {
+    title: 'Pino contra a parede', muscles: ['shoulders'], sec: ['triceps', 'abs'], cali: 'hs', wrists: true, where: 'Parede livre',
+    levels: [
+      { name: 'Prancha com pés na parede', sets: 3, min: 20, max: 30, unit: 's', desc: 'Prancha de braços esticados, de costas para a parede, pés nela à altura da anca (corpo em L). Ombros por cima das mãos.' },
+      { name: 'Pino de peito virado para a parede', sets: 3, min: 15, max: 30, unit: 's', desc: 'Sobe a andar com os pés pela parede até as mãos ficarem a 10–20 cm dela. Empurra o chão, abdominal apertado. Desce a andar.' },
+      { name: 'Tirar os pés da parede', sets: 3, min: 5, max: 10, unit: 's', desc: 'No pino de peito para a parede, afasta um pé e depois o outro e equilibra-te com os dedos das mãos.' },
+      { name: 'Pino livre', sets: 3, min: 10, max: 30, unit: 's', desc: 'Perto da parede, sobe com um impulso controlado e equilibra-te. Sai a rodar para o lado se cair.' },
+    ],
+  },
+  hollow: {
+    title: 'Hollow body', muscles: ['abs'], sec: ['obliques'], where: 'Chão',
+    levels: [
+      { name: 'Hollow com joelhos dobrados', sets: 3, min: 20, max: 40, unit: 's', desc: 'Deitado de costas, lombar colada ao chão, ombros levantados, joelhos dobrados por cima da anca e braços ao lado das orelhas.' },
+      { name: 'Hollow com pernas esticadas', sets: 3, min: 20, max: 40, unit: 's', desc: 'Pernas esticadas e baixas, sem a lombar descolar do chão. Se descolar, sobe as pernas.' },
+      { name: 'Hollow rocks', sets: 3, min: 10, max: 20, unit: 'reps', desc: 'Na posição de hollow, balança para a frente e para trás como uma cadeira de baloiço, sem perder a forma.' },
+    ],
+  },
+};
+// Exercícios por dia, no tipo de dia do plano: Upper = Push + Pull
+const HOME_DAYS = {
+  1: ['pushup', 'tablerow', 'pike', 'doorrow', 'dips', 'handstand'], // Upper
+  2: ['nordic', 'bulgarian', 'slowsquat', 'calf', 'lsit'],           // Lower (posteriores primeiro)
+  3: ['pushup', 'dips', 'pike', 'diamond', 'handstand', 'hollow'],   // Push
+  4: ['tablerow', 'doorrow', 'bagrow', 'ytw', 'hollow'],             // Pull
+  5: ['slowsquat', 'stepup', 'nordic', 'calf', 'lsit'],              // Legs (quadríceps primeiro)
+};
+// Aquecimento em casa (~3 min, sem material)
+const HOME_WARMUP = {
+  upper: [
+    { name: 'Círculos de braços', dose: '10 + 10', desc: 'Braços esticados ao lado, círculos pequenos que vão crescendo, para a frente e para trás.' },
+    { name: 'Flexões escapulares na parede', dose: '10', desc: 'Mãos na parede, braços esticados. Junta e afasta as omoplatas sem dobrar os cotovelos.' },
+    { name: 'Aquecimento de pulsos', dose: '1 min', desc: 'Roda os pulsos e, de quatro apoios, balança o corpo para a frente e para trás com as mãos no chão.' },
+  ],
+  pull: [
+    { name: 'Círculos de braços', dose: '10 + 10', desc: 'Braços esticados ao lado, círculos pequenos que vão crescendo, para a frente e para trás.' },
+    { name: 'Rotações torácicas de pé', dose: '8 por lado', desc: 'Joelhos ligeiramente dobrados, braços cruzados no peito. Roda o tronco para cada lado sem mexer a anca.' },
+    { name: 'Remada com toalha leve', dose: '10', desc: 'Toalha presa na porta, corpo quase direito: 10 remadas fáceis, juntando as omoplatas.' },
+  ],
+  lower: [
+    { name: 'Balanços de perna (frente e lado)', dose: '10 + 10 por perna', desc: 'Apoiado numa parede, balança a perna para a frente e para trás, depois de lado a lado.' },
+    { name: 'Agachamento com peso do corpo', dose: '10', desc: 'Devagar, desce até onde for confortável com o peito alto; pausa 1 s em baixo.' },
+    { name: 'Mobilidade de tornozelo na parede', dose: '10 por lado', desc: 'Pé perto da parede: leva o joelho à parede, por cima dos dedos, sem levantar o calcanhar.' },
+  ],
+};

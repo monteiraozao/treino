@@ -1,5 +1,5 @@
 // Teste do planeamento: check-in antes do treino, dias falhados (ontem/hoje/
-// juntar), dias sem ginásio (semana reorganizada), pausa do contador do
+// juntar), dias sem ginásio (treino em casa), pausa do contador do
 // plano, alívio automático (semana leve) e balanço no fim do plano.
 // Corre com:  node tests/planeamento.test.js   (precisa do Playwright)
 const path = require('path');
@@ -82,24 +82,20 @@ async function open(browser, day, seed = null) {
     await page.click('[data-action="missed"][data-c="ontem"]');
     check(await page.evaluate(() => ui.dow === 2 && /Lower/.test(document.querySelector('#titulo').textContent)), '«treino de ontem» abre o Lower');
 
-    // ---------------- 3. DIAS SEM GINÁSIO ----------------
+    // ---------------- 3. DIAS SEM GINÁSIO (treino em casa; ver tests/casa.test.js) ----------------
     page = await open(browser, '2026-12-14'); pages.push(page); // segunda
     const off = await page.evaluate(() => {
       getPlan(planIndex());
-      const tue = daySlots(2, '2026-12-15').map((s) => s.name);
-      const moved = toggleOffDay('2026-12-15'); // terça sem ginásio (testes)
-      const groupsWeek = new Set([1, 3, 4, 5].flatMap((d) => daySlots(d, addDays('2026-12-14', d - 1)).map((s) => mainGroup(s.name))));
-      const lostBefore = [...new Set(tue.map(mainGroup))].filter((g) => !groupsWeek.has(g));
-      const totals = [1, 3, 4, 5].map((d) => daySlots(d, addDays('2026-12-14', d - 1)).reduce((t, s) => t + s.sets, 0));
-      const valid = [1, 3, 4, 5].every((d) => !dayProblems(d, daySlots(d, addDays('2026-12-14', d - 1))).some((e) => /gémeos e core|ordem|repetido|variações/.test(e)));
+      const before = [1, 3, 4, 5].map((d) => daySlots(d, addDays('2026-12-14', d - 1)).map((s) => s.name).join(','));
+      toggleOffDay('2026-12-15'); // terça sem ginásio (testes)
+      const after = [1, 3, 4, 5].map((d) => daySlots(d, addDays('2026-12-14', d - 1)).map((s) => s.name).join(','));
       ui.dow = 2; render();
-      return { moved, lostBefore, totals, valid, card: document.querySelector('#view-treino .rest-box h2').textContent };
+      return { same: before.join('|') === after.join('|'), overrides: Object.keys(db.overrides).length, card: document.querySelector('#view-treino .home-card h2').textContent };
     });
-    check(off.lostBefore.length === 0, `terça sem ginásio: nenhum músculo fica sem treino na semana (passam para outros dias se preciso) (${off.moved.map((m) => `${m.name} → ${['', 'Seg', 'Ter', 'Qua', 'Qui', 'Sex'][m.to]}`).join(', ')})`);
-    check(off.totals.every((t) => t <= 20) && off.valid, `os outros dias ficam com ≤ 20 séries e sem quebrar regras (${off.totals.join('/')})`);
-    check(off.card === 'Sem ginásio', 'o dia aparece como «Sem ginásio»');
-    const undo = await page.evaluate(() => { toggleOffDay('2026-12-15'); return Object.keys(db.overrides).length; });
-    check(undo === 0, '«Afinal vou treinar» desfaz a reorganização');
+    check(off.same && off.overrides === 0, 'terça sem ginásio: os outros dias ficam iguais (o treino em casa substitui o do dia)');
+    check(/Treino em casa · Lower/.test(off.card), `o dia aparece como «${off.card}»`);
+    const undo = await page.evaluate(() => { toggleOffDay('2026-12-15'); ui.dow = 2; render(); return !document.querySelector('.home-card') && !db.off.length; });
+    check(undo, '«Afinal vou ao ginásio» volta ao treino normal');
 
     // ---------------- 4. PAUSA DO CONTADOR (semana inteira falhada) ----------------
     const pauseSeed = await (await open(browser, '2026-12-28')).evaluate(() => {
