@@ -61,7 +61,7 @@ const STRETCHES = [
   // Bíceps e antebraços (abrem o peito)
   { name: 'Bíceps na parede', target: ['biceps'], muscles: ['biceps', 'chest'], open: true, side: true, desc: 'Braço esticado atrás de ti com a palma na parede (polegar para baixo); roda o corpo para fora, peito aberto.' },
   { name: 'Bíceps com mãos atrás num banco', target: ['biceps'], muscles: ['biceps', 'shoulders'], open: true, side: false, desc: 'De costas para um banco, mãos nele atrás de ti com os braços esticados e as palmas para baixo. Dá um pequeno passo à frente: peito alto, omoplatas juntas.' },
-  { name: 'Antebraços: flexores do pulso', target: ['forearms'], muscles: ['forearms', 'biceps'], side: true, desc: 'Braço esticado à frente, palma para cima. Com a outra mão puxa os dedos para baixo e para trás. Ombro para baixo.' },
+  { name: 'Antebraços: flexores do pulso', target: ['forearms'], muscles: ['forearms'], side: true, desc: 'Braço esticado à frente, palma para cima. Com a outra mão puxa os dedos para baixo e para trás. Ombro para baixo.' },
   // Deltoide posterior: sem deixar a omoplata afastar-se
   { name: 'Deltoide posterior com a omoplata presa', target: ['rear'], muscles: ['rear'], side: true, desc: 'Encosta a omoplata do braço a alongar a uma parede (ou segura-a para trás e para baixo). Leva esse braço à frente do peito com a outra mão, sem deixar o ombro avançar nem as costas arredondar.' },
   // Tríceps (só nos dias em que treinou tríceps)

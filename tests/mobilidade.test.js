@@ -62,7 +62,10 @@ const APP = 'file://' + path.resolve(__dirname, '..', 'index.html');
       p.routinesV = 2; p.warmup[1] = ['Open books', 'Wall slides', '90/90 de anca', 'Círculos de braços'];
       p.stretch[1] = ['Isquiotibiais sentado', 'Flexor da anca ajoelhado', 'Alongamento de peito na porta', 'Bíceps na parede', 'Cobra'];
       getPlan(planIndex());
-      out.migrated = p.warmup[1].join() === want[1].join() && p.stretch[1].length <= 4 && p.routinesV === ROUTINES_VERSION;
+      // alongamentos novos: todos da lista atual e 2,5–4 min (o nº de exercícios varia: 30 s ou 2×30 s cada)
+      const newS = p.stretch[1].map((n) => STRETCHES.find((x) => x.name === n));
+      const newSecs = newS.every(Boolean) ? newS.reduce((t, x) => t + stretchSecs(x), 0) : 0;
+      out.migrated = p.warmup[1].join() === want[1].join() && newSecs >= 150 && newSecs <= 240 && p.routinesV === ROUTINES_VERSION;
       // Progresso: dias de mobilidade contam a rotina da noite
       const mon = isoDate(mondayOf(new Date()));
       db.night[mon] = { done: [true] };

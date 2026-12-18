@@ -863,8 +863,8 @@ function generatePlan(idx, avoid = [], keep = {}, base = null) {
     const redo = [1, 2, 3, 4, 5].filter((d) => !keep[d]);
     plan.warmup = { ...((base && base.warmup) || {}) };
     plan.stretch = { ...((base && base.stretch) || {}) };
+    addDropsets(plan, db.plans[idx - 1], redo, true); // antes dos alongamentos: pode trocar um exercício
     addRoutines(plan, db.plans[idx - 1], redo);
-    addDropsets(plan, db.plans[idx - 1], redo);
     if (prio.groups.length) { const b = boostPlan(plan, prio.groups, redo); if (Object.keys(b).length) plan.boost = b; }
     if (prio.stagnant.length) plan.swappedStagnant = prio.stagnant.filter((n) => !planNames(plan).includes(n));
     return plan;
@@ -879,7 +879,7 @@ const shuffle = (arr) => arr.map((v) => [Math.random(), v]).sort((a, b) => a[0] 
 const freshFirst = (arr, prev) => shuffle(arr).sort((a, b) => prev.has(a.name) - prev.has(b.name));
 // Aquecimento (3–4 min, de pé): os 3 exercícios do tipo do dia (WARMUP).
 // Alongamentos (3–4 min): só os músculos trabalhados (pickStretches).
-const ROUTINES_VERSION = 5; // sobe quando as regras do aquecimento/alongamentos mudam
+const ROUTINES_VERSION = 6; // sobe quando as regras do aquecimento/alongamentos mudam
 // Alongamentos do fim do treino (3–4 min): só os músculos que trabalharam de
 // facto (o target do alongamento tem de estar todo nos músculos do dia).
 // Primeiro os que cobrem mais séries ainda por alongar; os que abrem o peito
@@ -993,8 +993,13 @@ function dropCands(slots, dow, allowCore = false) {
   const main = ok.filter((s) => dropMain(s, dow));
   return main.length ? main : ok;
 }
-function addDropsets(plan, prev, dows = [1, 2, 3, 4, 5]) {
+// swap (só ao gerar um plano novo): se nenhum exercício do músculo principal do dia
+// aceita dropset (ex. Upper com supino de halteres, chin-up, remada a um braço, curl
+// com barra e tríceps a um braço), troca um deles por um do mesmo músculo em
+// máquina/polia onde caiba, em vez de pôr o dropset noutro músculo.
+function addDropsets(plan, prev, dows = [1, 2, 3, 4, 5], swap = false) {
   for (const dow of dows) {
+    if (swap && !dropCands(plan.days[dow], dow).some((s) => dropMain(s, dow))) swapForDropset(plan, prev, dow);
     const slots = plan.days[dow];
     slots.forEach((s) => { delete s.drop; });
     // Músculos que já tiveram dropset neste dia no plano anterior ficam para o fim (rodar)
@@ -1014,6 +1019,19 @@ function addDropsets(plan, prev, dows = [1, 2, 3, 4, 5]) {
     }
   }
   plan.dropsets = true;
+}
+function swapForDropset(plan, prev, dow) {
+  // Do fim para o início: isolamentos e exercícios leves primeiro, nunca o de força
+  for (let i = plan.days[dow].length - 1; i >= 0; i--) {
+    const slot = plan.days[dow][i];
+    if (slot.role === 'forca' || !dropMain(slot, dow)) continue;
+    const ex = findReplacement(plan, dow, i, prev, { drop: true });
+    if (!ex) continue;
+    slot.name = ex.name;
+    plan.days[dow] = sortDay(plan.days[dow]);
+    return true;
+  }
+  return false;
 }
 // Peso mínimo do equipamento (o mais leve que a máquina/polia/halteres permite).
 // Por defeito 2,5 kg em máquinas e polias e 1 kg nos halteres; editável no exercício.
@@ -1105,6 +1123,7 @@ function findReplacement(plan, dow, i, prevPlan, opts = {}) {
   const volBefore = weekProbs(plan);
   const fits = (e) => {
     if (!usable(e) || !coreLevelOk(e) || used.has(e.name)) return false;
+    if (opts.drop && !(canDropset(e.name, slot.role) && (DROP_MAIN[dow] || []).includes(e.muscles[0]))) return false;
     const day = sortDay(plan.days[dow].map((s, j) => (j === i ? { ...s, name: e.name } : s)));
     if (dayProblems(dow, day).length) return false;
     const vol = weekProbs({ ...plan, days: { ...plan.days, [dow]: day } });
