@@ -44,12 +44,19 @@ const check = (cond, msg) => { console.log(`${cond ? '✓' : '✗'} ${msg}`); if
     await page.evaluate(() => { ui.dow = 1; render(); });
     check(await page.locator('.bad-card [data-action="bad-open"]').count() === 1, 'Treino: botão «Dia mau»');
     await page.click('.bad-card [data-action="bad-open"]');
-    const reasons = await page.$$eval('.bad-card [data-action="bad-set"]', (b) => b.map((x) => x.textContent.trim()));
+    const reasons = await page.$$eval('.bad-card [data-action="bad-toggle"]', (b) => b.map((x) => x.textContent.trim()));
     check(['Comi mal', 'Dormi mal', 'Álcool', 'Doente', 'Stress/cansaço', 'Outro'].every((r) => reasons.some((x) => x.includes(r))), `Motivos: ${reasons.join(' | ')}`);
+    // Vários motivos: dormi mal + álcool (a escolha fica aberta para juntar mais)
+    await page.click('.bad-card [data-action="bad-toggle"][data-k="sono"]');
+    await page.click('.bad-card [data-action="bad-toggle"][data-k="alcool"]');
+    await page.click('.bad-card [data-action="bad-toggle"][data-k="comida"]');
+    await page.click('.bad-card [data-action="bad-toggle"][data-k="comida"]'); // tirar outra vez
+    const multi = await page.evaluate(() => ({ bad: getDraft(todayIso(), 1).bad, active: [...document.querySelectorAll('.bad-card .chip.active')].map((x) => x.dataset.k) }));
+    check(multi.bad.join() === 'sono,alcool' && multi.active.join() === 'sono,alcool', `Vários motivos ao mesmo tempo, liga/desliga (${multi.bad.join(', ')})`);
     await (await page.$('.bad-card')).screenshot({ path: path.resolve(__dirname, 'diamau-motivos.png') });
-    await page.click('.bad-card [data-action="bad-set"][data-k="sono"]');
+    await page.click('.bad-card [data-action="bad-open"][data-id=""]'); // Feito
     const tag = await page.evaluate(() => ({ bad: getDraft(todayIso(), 1).bad, txt: document.querySelector('.bad-card').textContent }));
-    check(tag.bad === 'sono' && /Dia mau/.test(tag.txt) && /Dormi mal/.test(tag.txt), `Treino marcado: ${tag.txt.replace(/\s+/g, ' ').trim().slice(0, 80)}…`);
+    check(/Dia mau/.test(tag.txt) && /Dormi mal/.test(tag.txt) && /Álcool/.test(tag.txt), `Treino marcado: ${tag.txt.replace(/\s+/g, ' ').trim().slice(0, 80)}…`);
     await (await page.$('.bad-card')).screenshot({ path: path.resolve(__dirname, 'diamau-treino.png') });
 
     // Treino mau: 40 kg e reps abaixo do mínimo no 1.º; mais peso nos outros (seriam recordes)
@@ -68,18 +75,30 @@ const check = (cond, msg) => { console.log(`${cond ? '✓' : '✗'} ${msg}`); if
         txt: summaryText(daySummary(1)),
       };
     }, A.ex0);
-    check(B.bad === 'sono', 'Sessão guardada no histórico com a etiqueta (dormi mal)');
+    check(B.bad.join() === 'sono,alcool', 'Sessão guardada no histórico com as etiquetas (dormi mal, álcool)');
     check(B.same, 'Não conta para a progressão: pesos, «falhado» e sugestões ficam como depois da última sessão normal');
     check(B.last === '2026-12-14' && B.best === 50, `«Última vez» e recordes ignoram o dia mau (última ${B.last}, recorde ${B.best} kg)`);
     check(B.sug === '52,5', `Treino seguinte: sugestão a partir da última sessão normal (${B.sug} kg, não 40 kg nem −10%)`);
     check(/Dia mau/.test(B.banner) && !B.trophies && /ficam como estavam/.test(B.banner), 'Ecrã de treino concluído: etiqueta, sem recordes nem mudanças de peso');
-    check(/Dia mau \(dormi mal\): não conta para a progressão/.test(B.txt), 'Resumo do dia (texto) diz que foi um dia mau');
+    check(/Dia mau \(dormi mal, álcool\): não conta para a progressão/.test(B.txt), 'Resumo do dia (texto) diz que foi um dia mau');
     await (await page.$('.banner-done')).screenshot({ path: path.resolve(__dirname, 'diamau-concluido.png') });
 
-    // ---------------- 2. No ecrã de treino concluído: mudar o motivo ----------------
+    // ---------------- 2. No ecrã de treino concluído: mudar os motivos ----------------
     await page.click('.banner-done [data-action="bad-open"]');
-    await page.click('.banner-done [data-action="bad-set"][data-k="stress"]');
-    check(await page.evaluate(() => db.sessions.find((x) => x.date === todayIso()).bad) === 'stress', 'Treino concluído: motivo mudado para stress/cansaço');
+    await page.click('.banner-done [data-action="bad-toggle"][data-k="stress"]');
+    await page.click('.banner-done [data-action="bad-toggle"][data-k="alcool"]');
+    const B2 = await page.evaluate(() => ({ bad: db.sessions.find((x) => x.date === todayIso()).bad, same: JSON.stringify(db.exercises) === JSON.stringify(stA) }));
+    check(B2.bad.join() === 'sono,stress' && B2.same, `Treino concluído: motivos mudados (${B2.bad.join(', ')}), continua a não contar`);
+    // Tirar o último motivo = dia normal; voltar a marcar
+    await page.click('.banner-done [data-action="bad-toggle"][data-k="sono"]');
+    await page.click('.banner-done [data-action="bad-toggle"][data-k="stress"]');
+    const B3 = await page.evaluate(() => ({ bad: db.sessions.find((x) => x.date === todayIso()).bad, same: JSON.stringify(db.exercises) === JSON.stringify(stA) }));
+    check(!B3.bad && !B3.same, 'Sem motivos nenhuns: volta a ser um dia normal (conta)');
+    // (a escolha continua aberta)
+    await page.click('.banner-done [data-action="bad-toggle"][data-k="sono"]');
+    await page.click('.banner-done [data-action="bad-toggle"][data-k="stress"]');
+    await page.click('.banner-done [data-action="bad-open"][data-id=""]'); // Feito
+    check(await page.evaluate(() => JSON.stringify(db.exercises) === JSON.stringify(stA)), 'Marcado outra vez: deixa de contar');
 
     // ---------------- 3. No histórico, depois: marcar e desmarcar ----------------
     const C = await page.evaluate((ex0) => {
@@ -93,7 +112,7 @@ const check = (cond, msg) => { console.log(`${cond ? '✓' : '✗'} ${msg}`); if
     await page.click('.tabbar button[data-tab="progresso"]');
     await page.click(`details[data-hist="${C.id}"] summary`);
     await page.click(`details[data-hist="${C.id}"] [data-action="bad-open"]`);
-    await page.click(`details[data-hist="${C.id}"] [data-action="bad-set"][data-k="alcool"]`);
+    await page.click(`details[data-hist="${C.id}"] [data-action="bad-toggle"][data-k="alcool"]`);
     const D = await page.evaluate((id) => ({
       same: JSON.stringify(db.exercises) === JSON.stringify(before28), open: document.querySelector(`details[data-hist="${id}"]`).open,
       tag: document.querySelector(`details[data-hist="${id}"] summary`).textContent,
@@ -101,8 +120,7 @@ const check = (cond, msg) => { console.log(`${cond ? '✓' : '✗'} ${msg}`); if
     check(D.same, 'Marcado depois, no histórico: a falha deixa de contar (pesos e avisos voltam ao de antes)');
     check(D.open && /Álcool/.test(D.tag), `Histórico mostra a etiqueta (${D.tag.replace(/\s+/g, ' ').trim()})`);
     await (await page.$(`details[data-hist="${C.id}"]`)).screenshot({ path: path.resolve(__dirname, 'diamau-historico.png') });
-    await page.click(`details[data-hist="${C.id}"] [data-action="bad-open"]`);
-    await page.click(`details[data-hist="${C.id}"] [data-action="bad-set"][data-k=""]`);
+    await page.click(`details[data-hist="${C.id}"] [data-action="bad-set"][data-k=""]`); // a escolha continua aberta
     const E = await page.evaluate((id) => ({ bad: db.sessions.find((x) => x.id === id).bad, same: JSON.stringify(db.exercises) === JSON.stringify(after28) }), C.id);
     check(!E.bad && E.same, '«Afinal foi um dia normal»: volta a contar (below 1 outra vez)');
     await page.evaluate((id) => setSessionBad(db.sessions.find((x) => x.id === id), 'alcool'), C.id);
@@ -114,7 +132,7 @@ const check = (cond, msg) => { console.log(`${cond ? '✓' : '✗'} ${msg}`); if
       const s = doDay('2026-12-15', 2, (i, sl) => ({ w: '30', r: String(sl.repMax), rir: 2 }), 'doente');
       return { bad: s.bad, cali: (s.cali || []).length, log: ((db.caliLog || {}).lsit || []).filter((x) => x.date === '2026-12-15').length };
     });
-    check(F.bad === 'doente' && F.cali === 1 && F.log === 0, 'Calistenia num dia mau: fica no histórico, mas não conta para subir de nível');
+    check(String(F.bad) === 'doente' && F.cali === 1 && F.log === 0, 'Calistenia num dia mau: fica no histórico, mas não conta para subir de nível');
 
     // ---------------- 5. Treinos antigos (sem estado guardado) ----------------
     const G = await page.evaluate(() => {
@@ -133,8 +151,8 @@ const check = (cond, msg) => { console.log(`${cond ? '✓' : '✗'} ${msg}`); if
     const H = await page.evaluate(() => ({ prs: (document.querySelector('.pr-list') || { textContent: '' }).textContent, recorde: [...document.querySelectorAll('.stat')].find((x) => /Recorde/.test(x.textContent)).textContent }));
     check(!/25 kg/.test(H.prs) && /20 kg/.test(H.recorde), `Progresso: recordes e gráfico sem os dias maus (${H.recorde.trim()})`);
     const I = await page.evaluate(() => { const b = planBalance(0); return { bad: b.bad, txt: balanceText(b) }; });
-    check(I.bad.n === 4 && I.bad.why.map((r) => `${r.k}${r.n}`).join() === 'alcool1,doente1,stress1,outro1', `Balanço: ${I.bad.n} dias maus (${JSON.stringify(I.bad.why.map((r) => [r.label, r.n]))})`);
-    check(/Dias maus: 4 \(álcool ×1, doente ×1, stress\/cansaço ×1, outro ×1\)/.test(I.txt), `Balanço (texto): ${I.txt.split('\n').find((l) => /Dias maus/.test(l))}`);
+    check(I.bad.n === 4 && I.bad.why.map((r) => `${r.k}${r.n}`).join() === 'sono1,alcool1,doente1,stress1,outro1', `Balanço: ${I.bad.n} dias maus (${JSON.stringify(I.bad.why.map((r) => [r.label, r.n]))})`);
+    check(/Dias maus: 4 \(dormi mal ×1, álcool ×1, doente ×1, stress\/cansaço ×1, outro ×1\)/.test(I.txt), `Balanço (texto): ${I.txt.split('\n').find((l) => /Dias maus/.test(l))}`);
     await page.evaluate(() => openBalance(0));
     const J = await page.textContent('#modal-body');
     check(/Dias maus/.test(J) && /4 treinos/.test(J), 'Ecrã do balanço mostra os dias maus e porquê');

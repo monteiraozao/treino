@@ -1686,6 +1686,10 @@ const BAD_REASONS = [
   { k: 'outro', label: 'Outro', icon: '❔' },
 ];
 const badReason = (k) => BAD_REASONS.find((r) => r.k === k) || BAD_REASONS[BAD_REASONS.length - 1];
+// Pode haver vários motivos (lista); dados de antes guardavam só um (texto)
+const badKeys = (v) => (Array.isArray(v) ? v : v ? [v] : []).filter((k, i, a) => a.indexOf(k) === i);
+const badLabels = (v) => badKeys(v).map((k) => badReason(k).label);
+const badText = (v) => badLabels(v).join(', ').toLowerCase();
 const badWhyText = (bad) => bad.why.map((r) => `${r.label.toLowerCase()} ×${r.n}`).join(', ');
 const clone = (x) => (x === undefined ? undefined : JSON.parse(JSON.stringify(x)));
 const sameJson = (a, b) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
@@ -1715,10 +1719,10 @@ function badDayUndo(s) {
   for (const [name, p] of Object.entries(s.prog || {})) if (sameJson(db.exercises[name], p.b)) setExState(name, p.a);
   for (const k of s.cali || []) caliRecord(k.key, s.date, k.level, k.sets);
 }
-// reason = chave de BAD_REASONS, ou null para tirar a etiqueta
-function setSessionBad(s, reason) {
-  const was = !!s.bad;
-  if (reason) { s.bad = reason; if (!was) badDayApply(s); } else if (was) { delete s.bad; badDayUndo(s); }
+// reasons = chave(s) de BAD_REASONS (uma ou lista); vazio/null tira a etiqueta
+function setSessionBad(s, reasons) {
+  const was = !!s.bad, keys = badKeys(reasons);
+  if (keys.length) { s.bad = keys; if (!was) badDayApply(s); } else if (was) { delete s.bad; badDayUndo(s); }
   save();
 }
 
@@ -1757,7 +1761,7 @@ function planBalance(idx) {
   // Dias maus: quantos e porquê
   const badList = sessions.filter((x) => x.bad);
   const why = {};
-  for (const x of badList) why[x.bad] = (why[x.bad] || 0) + 1;
+  for (const x of badList) for (const k of badKeys(x.bad)) why[k] = (why[k] || 0) + 1; // conta todos os motivos
   const bad = { n: badList.length, why: BAD_REASONS.filter((r) => why[r.k]).map((r) => ({ k: r.k, label: r.label, icon: r.icon, n: why[r.k] })) };
   // Peso corporal e mobilidade
   const bw = (db.bodyweight || []).filter((x) => x.date >= start && x.date < end);
@@ -2208,14 +2212,15 @@ function offCard(dow, iso) {
 // id = 'draft' (treino em curso) ou o id da sessão guardada.
 function badDayBox(id, cur) {
   const open = ui.badPick === id;
-  const r = cur ? badReason(cur) : null;
+  const keys = badKeys(cur);
+  cur = keys.length ? keys : null;
   const head = cur
-    ? `<div class="bad-tag"><span>😕 <b>Dia mau</b> · ${r.icon} ${esc(r.label)}</span><button class="link" data-action="bad-open" data-id="${esc(id)}">mudar</button></div>
+    ? `<div class="bad-tag"><span>😕 <b>Dia mau</b> · ${keys.map((k) => `${badReason(k).icon} ${esc(badReason(k).label)}`).join(' · ')}</span><button class="link" data-action="bad-open" data-id="${esc(id)}">mudar</button></div>
        <p class="small muted" style="margin:4px 0 0">Fica no histórico, mas não conta para a progressão: não baixa pesos, não conta como falhado, não entra nos recordes nem na «última vez». A próxima sugestão usa a última sessão normal.</p>`
     : `<button class="btn btn-sm bad-btn" data-action="bad-open" data-id="${esc(id)}">😕 Dia mau</button>`;
-  const pick = open ? `<div class="bad-pick"><p class="small" style="margin:8px 0 6px">${cur ? 'Mudar o motivo:' : 'Porquê? A sessão fica guardada com esta etiqueta e não conta para a progressão.'}</p>
-      <div class="chips" style="margin:0">${BAD_REASONS.map((x) => `<button class="chip ${cur === x.k ? 'active' : ''}" data-action="bad-set" data-id="${esc(id)}" data-k="${x.k}">${x.icon} ${esc(x.label)}</button>`).join('')}</div>
-      <div class="row" style="margin-top:6px">${cur ? `<button class="btn btn-sm" data-action="bad-set" data-id="${esc(id)}" data-k="">Afinal foi um dia normal</button>` : ''}<button class="link" data-action="bad-open" data-id="">cancelar</button></div></div>` : '';
+  const pick = open ? `<div class="bad-pick"><p class="small" style="margin:8px 0 6px">${cur ? 'Motivos (podes escolher vários):' : 'Porquê? Podes escolher vários. A sessão fica guardada com esta etiqueta e não conta para a progressão.'}</p>
+      <div class="chips" style="margin:0">${BAD_REASONS.map((x) => `<button class="chip ${keys.includes(x.k) ? 'active' : ''}" aria-pressed="${keys.includes(x.k)}" data-action="bad-toggle" data-id="${esc(id)}" data-k="${x.k}">${keys.includes(x.k) ? '✓ ' : ''}${x.icon} ${esc(x.label)}</button>`).join('')}</div>
+      <div class="row" style="margin-top:6px">${cur ? `<button class="btn btn-sm btn-primary" data-action="bad-open" data-id="">Feito</button><button class="btn btn-sm" data-action="bad-set" data-id="${esc(id)}" data-k="">Afinal foi um dia normal</button>` : '<button class="link" data-action="bad-open" data-id="">cancelar</button>'}</div></div>` : '';
   return `<div class="bad-box ${cur ? 'is-bad' : ''}" data-bad-box="${esc(id)}">${head}${pick}</div>`;
 }
 
@@ -2875,7 +2880,7 @@ function sessionDetails(s, open = false) {
   const items = s.entries.map((e) => `<li><b>${esc(e.exercise)}</b>: ${e.sets.map((x) => `${fmtKg(x.w)}×${x.r}${hasRir(x.rir) ? ` @${rirStr(x.rir)}` : ''}`).join(', ')}${e.drops && e.drops.length ? ` <span class="drop-hist">↘ drop ${e.drops.map((x) => `${fmtKg(x.w)}×${x.r}`).join(' → ')}</span>` : ''}</li>`).join('')
     + (s.cardio ? `<li>Cardio: ${esc(s.cardio.machine)}, ${s.cardio.min} min</li>` : '');
   return `<details class="hist ${s.bad ? 'hist-bad' : ''}" ${open || ui.histOpen === s.id ? 'open' : ''} data-hist="${s.id}">
-    <summary><b>${fmtDate(s.date, true)}</b> <span>${esc(s.dayName || DIAS[s.dow])}</span>${s.plan ? ` <span class="tag">Plano ${s.plan}</span>` : ''}${s.bad ? ` <span class="tag bad">😕 ${esc(badReason(s.bad).label)}</span>` : s.prs && s.prs.length ? ' 🏆' : ''}</summary>
+    <summary><b>${fmtDate(s.date, true)}</b> <span>${esc(s.dayName || DIAS[s.dow])}</span>${s.plan ? ` <span class="tag">Plano ${s.plan}</span>` : ''}${s.bad ? ` <span class="tag bad">😕 ${esc(badLabels(s.bad).join(', '))}</span>` : s.prs && s.prs.length ? ' 🏆' : ''}</summary>
     <ul>${items}</ul>
     ${open ? '' : `${badDayBox(s.id, s.bad)}<button class="btn btn-sm btn-danger" data-action="delete-session" data-id="${s.id}">Apagar este treino</button>`}
   </details>`;
@@ -3123,7 +3128,7 @@ function daySummary(dow, iso = todayIso()) {
     const atEnd = (k) => CALI_BY[k.key] && caliAt(CALI_BY[k.key]) === 'end';
     rows.unshift(...(done.cali || []).filter((k) => !atEnd(k)).map(caliRow));
     rows.push(...(done.cali || []).filter(atEnd).map(caliRow));
-    const bad = done.bad ? badReason(done.bad).label : null;
+    const bad = done.bad ? badText(done.bad) : null;
     return { ...head, done: true, rows, prs: bad ? [] : done.prs || [], changes: bad ? [] : done.changes || [], notes, bad };
   }
   const slots = daySlots(dow, iso);
@@ -3138,7 +3143,7 @@ function daySummary(dow, iso = todayIso()) {
   const caliRow = (c) => { const l = caliLvl(c.key); return { name: `${c.title}: ${l.name}`, target: `${l.sets}×${l.target}${l.unit === 's' ? ' s' : ''}`, kg: 'peso do corpo', rir: `calistenia, nível ${caliLevel(c.key) + 1}${caliAt(c) === 'end' ? ', no fim' : ''}`, drop: false }; };
   rows.unshift(...caliOfDayAt(dow, 'start').map(caliRow));
   rows.push(...caliOfDayAt(dow, 'end').map(caliRow));
-  return { ...head, done: false, rows, bad: draft.bad ? badReason(draft.bad).label : null };
+  return { ...head, done: false, rows, bad: draft.bad ? badText(draft.bad) : null };
 }
 function summaryText(sm) {
   const lines = [`${sm.day} · ${sm.name} · ${sm.date} · Plano ${sm.plan}, semana ${sm.week}${sm.done ? ' · feito' : ' · plano'}`];
@@ -3323,21 +3328,20 @@ main.addEventListener('click', (ev) => {
     if (id && id !== 'draft') ui.histOpen = id;
     render(); return;
   }
-  if (a === 'bad-set') {
+  // bad-toggle: liga/desliga um motivo (fica aberto para escolher mais); bad-set com k vazio: dia normal
+  if (a === 'bad-set' || a === 'bad-toggle') {
     const id = el.dataset.id, k = el.dataset.k || null;
-    ui.badPick = null;
-    if (id === 'draft') {
-      const d = getDraft(iso, ui.dow);
-      if (k) d.bad = k; else delete d.bad;
-      save();
-    } else {
-      const ses = db.sessions.find((x) => x.id === id);
-      if (!ses) return;
-      ui.histOpen = id;
-      setSessionBad(ses, k);
-    }
+    const ses = id === 'draft' ? null : db.sessions.find((x) => x.id === id);
+    if (id !== 'draft' && !ses) return;
+    const holder = ses || getDraft(iso, ui.dow);
+    let keys = badKeys(holder.bad);
+    if (a === 'bad-set') keys = k ? [k] : [];
+    else keys = keys.includes(k) ? keys.filter((x) => x !== k) : [...keys, k];
+    keys = BAD_REASONS.map((r) => r.k).filter((x) => keys.includes(x)); // ordem da lista
+    ui.badPick = a === 'bad-toggle' ? id : null;
+    if (ses) { ui.histOpen = id; setSessionBad(ses, keys); } else { if (keys.length) holder.bad = keys; else delete holder.bad; save(); }
     render();
-    toast(k ? `😕 Dia mau (${badReason(k).label.toLowerCase()}): não conta para a progressão` : 'Dia normal: conta outra vez');
+    toast(keys.length ? `😕 Dia mau (${badText(keys)}): não conta para a progressão` : 'Dia normal: conta outra vez');
     return;
   }
   if (a === 'checkin') {

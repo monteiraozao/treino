@@ -393,6 +393,9 @@ details.tempo[open] > summary::after { transform: none; content: "✕"; font-siz
 .bad-btn { color: var(--muted); }
 .bad-pick .chips { flex-wrap: wrap; overflow: visible; }
 .bad-pick .chip { font-size: 13px; }
-.tag.bad { background: #ece6f3; color: #5d4a78; }
+.tag.bad { background: #ece6f3; color: #5d4a78; white-space: normal; }
+details.hist summary { flex-wrap: wrap; row-gap: 4px; }
+details.hist summary > b { white-space: nowrap; }
+.bad-tag > span { min-width: 0; }
 details.hist-bad summary b { color: var(--muted); }
 .banner-bad { background: linear-gradient(135deg, #fff 0%, #ece6f3 100%); }
