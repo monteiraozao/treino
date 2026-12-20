@@ -195,8 +195,12 @@ const CALI = [
     levels: [
       { name: 'Prancha com pés na parede', sets: 3, target: 30, from: 20, unit: 's', desc: 'Prancha de braços esticados, de costas para a parede, com os pés apoiados nela à altura da anca (corpo em L). Ombros por cima das mãos, abdominal apertado.' },
       { name: 'Pino de peito virado para a parede', sets: 3, target: 30, unit: 's', desc: 'De barriga para a parede: sobe a andar com os pés pela parede até as mãos ficarem a 10–20 cm dela e o corpo direito. Empurra o chão, abdominal e glúteos apertados. Desce a andar.' },
-      { name: 'Tirar os pés da parede', sets: 3, target: 10, from: 5, unit: 's', desc: 'No pino de peito para a parede, afasta um pé e depois o outro e equilibra-te com os dedos das mãos. Volta a pôr os pés na parede antes de perder o equilíbrio.' },
-      { name: 'Pino livre', sets: 3, target: 30, unit: 's', desc: 'Perto da parede (para segurança), sobe com um impulso controlado e equilibra-te com os dedos das mãos e o abdominal apertado. Sai a rodar para o lado se cair.' },
+      // Nível 3 dividido em 4 sub-níveis (o salto para o pino livre era grande)
+      { label: '3a', name: 'Trocas de pé', sets: 3, target: 10, unit: 'reps', desc: 'No pino de peito para a parede: tira um pé da parede e volta a pô-lo, depois o outro. Cada pé que sai e volta conta 1 troca. Ombros por cima das mãos, abdominal apertado.' },
+      { label: '3b', name: 'Toe pulls', sets: 3, target: 5, unit: 'reps', desc: 'No pino de peito para a parede, só com as pontas dos pés a tocar nela. Afasta os dois pés 1–2 cm da parede, equilibra-te 1–2 s com os dedos das mãos e volta a tocar.' },
+      { label: '3c', name: 'Pino com os pés a 2–5 cm da parede', sets: 3, target: 10, from: 5, unit: 's', desc: 'De peito para a parede, afasta os dois pés 2–5 cm e aguenta o equilíbrio com os dedos das mãos. Se cair para a parede, toca nela e volta a afastar.' },
+      { label: '3d', name: 'Heel pulls de costas para a parede', sets: 3, target: 5, from: 2, unit: 's', desc: 'Pino de costas para a parede (sobe com um impulso, calcanhares na parede). Tira os calcanhares da parede puxando com os dedos das mãos e aguenta o equilíbrio.' },
+      { label: '4', name: 'Pino livre', sets: 3, target: 30, unit: 's', desc: 'Perto da parede (para segurança), sobe com um impulso controlado e equilibra-te com os dedos das mãos e o abdominal apertado. Sai a rodar para o lado se cair.' },
     ],
   },
 ];
@@ -345,8 +349,11 @@ const HOME_EX = {
     levels: [
       { name: 'Prancha com pés na parede', sets: 3, min: 20, max: 30, unit: 's', desc: 'Prancha de braços esticados, de costas para a parede, pés nela à altura da anca (corpo em L). Ombros por cima das mãos.' },
       { name: 'Pino de peito virado para a parede', sets: 3, min: 15, max: 30, unit: 's', desc: 'Sobe a andar com os pés pela parede até as mãos ficarem a 10–20 cm dela. Empurra o chão, abdominal apertado. Desce a andar.' },
-      { name: 'Tirar os pés da parede', sets: 3, min: 5, max: 10, unit: 's', desc: 'No pino de peito para a parede, afasta um pé e depois o outro e equilibra-te com os dedos das mãos.' },
-      { name: 'Pino livre', sets: 3, min: 10, max: 30, unit: 's', desc: 'Perto da parede, sobe com um impulso controlado e equilibra-te. Sai a rodar para o lado se cair.' },
+      { label: '3a', name: 'Trocas de pé', sets: 3, min: 6, max: 10, unit: 'reps', desc: 'No pino de peito para a parede: tira um pé e volta a pô-lo, depois o outro. Cada pé que sai e volta conta 1 troca.' },
+      { label: '3b', name: 'Toe pulls', sets: 3, min: 3, max: 5, unit: 'reps', desc: 'Só as pontas dos pés a tocar na parede: afasta os dois pés 1–2 cm durante 1–2 s e volta a tocar.' },
+      { label: '3c', name: 'Pino com os pés a 2–5 cm da parede', sets: 3, min: 5, max: 10, unit: 's', desc: 'De peito para a parede, afasta os dois pés 2–5 cm e aguenta com os dedos das mãos.' },
+      { label: '3d', name: 'Heel pulls de costas para a parede', sets: 3, min: 2, max: 5, unit: 's', desc: 'De costas para a parede, tira os calcanhares da parede e aguenta o equilíbrio.' },
+      { label: '4', name: 'Pino livre', sets: 3, min: 10, max: 30, unit: 's', desc: 'Perto da parede, sobe com um impulso controlado e equilibra-te. Sai a rodar para o lado se cair.' },
     ],
   },
   hollow: {

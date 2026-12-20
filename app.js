@@ -298,6 +298,7 @@ function freshDb() {
     homeProg: {},    // treino em casa: progressão por exercício { key: { level, target } }
     homeDraft: {},   // treino em casa em curso: { 'AAAA-MM-DD': { dow, warm, items } }
     homeLog: [],     // treinos em casa feitos: [{ date, dow, items: [...] }]
+    hsSplit: 1,      // pino com o nível 3 já dividido em 3a–3d (migrateHsSplit)
   };
 }
 
@@ -328,11 +329,32 @@ function migrateV1(old) {
   return db;
 }
 
+// Pino: o antigo nível 3 (Tirar os pés da parede, índice 2) passou a 4 sub-níveis
+// (3a–3d) e o pino livre passou do índice 3 para o 6. O Monteiro recomeça no 3a.
+// Registos antigos do nível 3 ficam marcados (prev) e não contam para subir.
+function migrateHsSplit(d) {
+  d.cali ||= {}; d.cali.hs = 2;
+  const remap = (lv) => (lv === 3 ? 6 : lv);
+  for (const x of (d.caliLog || {}).hs || []) { if (x.level === 2) x.prev = 'Tirar os pés da parede'; x.level = remap(x.level); }
+  for (const e of d.homeLog || []) for (const it of e.items || []) if (it.key === 'handstand') { if (it.level === 2) it.prev = 'Tirar os pés da parede'; it.level = remap(it.level); }
+  for (const e of d.homeLog || []) if (e.before && e.before.handstand) e.before.handstand.level = remap(e.before.handstand.level);
+  if (d.homeProg && d.homeProg.handstand) d.homeProg.handstand = { level: 2, target: null };
+  for (const dr of Object.values(d.drafts || {})) if (dr && dr.cali) delete dr.cali.hs;
+  for (const n of Object.values(d.night || {})) if (n && n.cali && n.cali.hs && !n.cali.hs.sets.some((x) => x.done)) delete n.cali.hs;
+  for (const h of Object.values(d.homeDraft || {})) if (h && h.items && h.items.handstand) delete h.items.handstand;
+  d.hsSplit = 1;
+}
+// Nome do nível para mostrar: '3a', '3b'… quando o nível tem label, senão o número
+const lvlNo = (levels, i) => (levels[i] && levels[i].label) || String(i + 1);
+const lvlTop = (levels) => lvlNo(levels, levels.length - 1);
+
 function load() {
   try {
     const raw = localStorage.getItem(STORAGE_KEY);
     if (raw) {
-      const d = withDefaults(JSON.parse(raw));
+      const parsed = JSON.parse(raw);
+      if (!parsed.hsSplit) migrateHsSplit(parsed);
+      const d = withDefaults(parsed);
       // Formato antigo: os planos atuais/futuros são refeitos em getPlan (histórico mantém-se)
       if ((d.version || 2) < DATA_VERSION) { for (const p of Object.values(d.plans || {})) delete p.rules; d.version = DATA_VERSION; }
       return d;
@@ -749,7 +771,7 @@ function caliStatus(key) {
   const c = CALI_BY[key], level = caliLevel(key), lvl = c.levels[level];
   const log = (db.caliLog || {})[key] || [];
   const last2 = log.slice(-2);
-  const ready = last2.length === 2 && last2.every((x) => x.level === level && x.met);
+  const ready = last2.length === 2 && last2.every((x) => x.level === level && x.met && !x.prev);
   const next = c.levels[level + 1] || null;
   const needs = next && next.needs ? CALI_BY[next.needs] : null;
   const blocked = needs && caliLevel(needs.key) < needs.levels.length - 1 ? needs : null;
@@ -2346,7 +2368,7 @@ function homeCard(dow, iso) {
     const rows = done.items.map((it) => {
       const ex = HOME_EX[it.key], lvl = ex.levels[it.level], p = homeProg(it.key), nl = ex.levels[p.level];
       const next = `${esc(nl.name)} ${nl.sets} × ${p.target} ${homeUnit(nl)}`;
-      return `<li><b>${esc(lvl.name)}</b>: ${it.sets.join(', ')} ${homeUnit(lvl)}${it.met ? ' ✓' : ''}<br><span class="small muted">${it.up ? `${UP[it.up]} · ` : ''}próxima vez: ${next}</span></li>`;
+      return `<li><b>${esc(it.prev || lvl.name)}</b>: ${it.sets.join(', ')} ${homeUnit(lvl)}${it.met ? ' ✓' : ''}<br><span class="small muted">${it.up ? `${UP[it.up]} · ` : ''}próxima vez: ${next}</span></li>`;
     }).join('');
     return `<div class="card home-card home-done"><div class="row"><h2 style="margin:0">🏠 Treino em casa feito</h2><span class="spacer"></span><span class="tag">${esc(DAY_NAMES[dow])}</span></div>
       <ul class="pr-list" style="text-align:left">${rows}</ul>
@@ -2379,14 +2401,14 @@ function homeBlock(key, st, iso) {
       <button class="check" data-action="home-tick" ${data} data-j="${j}" aria-label="Marcar série ${j + 1} como feita">✓</button>
     </div>`).join('');
   const last = homeLast(key, iso);
-  const lastTxt = last ? `<p class="small muted" style="margin:4px 0 0">Última vez (${fmtDate(last.date)}${last.level !== st.level ? `, ${esc(ex.levels[last.level].name)}` : ''}): ${last.sets.join(', ')} ${homeUnit(ex.levels[last.level])}${last.met ? ' · meta cumprida ✓' : ''}</p>` : '';
+  const lastTxt = last ? `<p class="small muted" style="margin:4px 0 0">Última vez (${fmtDate(last.date)}${last.prev ? `, ${esc(last.prev)}` : last.level !== st.level ? `, ${esc(ex.levels[last.level].name)}` : ''}): ${last.sets.join(', ')} ${homeUnit(ex.levels[last.level])}${last.met ? ' · meta cumprida ✓' : ''}</p>` : '';
   const nxt = ex.levels[st.level + 1];
   const goal = st.target < lvl.max
     ? `Meta de hoje: ${lvl.sets} × ${st.target} ${unit}${lvl.side ? ' por lado' : ''}. Todas na meta → próxima vez ${Math.min(lvl.max, st.target + homeStep(lvl))}+.`
     : nxt ? `Meta de hoje: ${lvl.sets} × ${st.target} ${unit}${lvl.side ? ' por lado' : ''} (máximo deste nível). Todas na meta → próxima vez: ${esc(nxt.name)}.`
       : `Último nível: ${lvl.sets} × ${st.target} ${unit}${lvl.side ? ' por lado' : ''}. Continua a fazer as reps mais limpas e controladas.`;
   return `<div class="card cali home-ex" data-home-block="${key}">
-    <div class="row cali-head"><span class="tag">${esc(ex.title)}</span><span class="small muted">nível ${st.level + 1}/${n}</span><span class="spacer"></span>
+    <div class="row cali-head"><span class="tag">${esc(ex.title)}</span><span class="small muted">nível ${lvlNo(ex.levels, st.level)}/${lvlTop(ex.levels)}</span><span class="spacer"></span>
       <button class="btn btn-sm btn-ghost" data-action="home-level" ${data} data-to="${st.level - 1}" ${st.level ? '' : 'disabled'} aria-label="Nível anterior">◀</button>
       <button class="btn btn-sm btn-ghost" data-action="home-level" ${data} data-to="${st.level + 1}" ${st.level < n - 1 ? '' : 'disabled'} aria-label="Nível seguinte">▶</button></div>
     <h3 style="margin:6px 0 2px">${esc(lvl.name)} <span class="dose">${lvl.sets} × ${lvl.min}–${lvl.max} ${unit}${lvl.side ? ' por lado' : ''}</span>${lvl.tempo ? ` <span class="tag tag-tempo">tempo ${lvl.tempo}</span>` : ''}</h3>
@@ -2661,14 +2683,14 @@ function caliBlock(key, st, ctx, iso) {
       ${hold ? `<button class="btn btn-sm play" data-action="cali-timer" ${data} data-j="${j}">▶ ${lvl.target} s</button>` : '<span></span>'}
       <button class="check" data-action="cali-tick" ${data} data-j="${j}" aria-label="Marcar série ${j + 1} como feita">✓</button>
     </div>`).join('');
-  const last = stt.last ? `<p class="small muted" style="margin:4px 0 0">Última vez (${fmtDate(stt.last.date)}${stt.last.level !== stt.level ? `, nível ${stt.last.level + 1}` : ''}): ${stt.last.sets.join(', ')} ${unit}${stt.last.met ? ' · meta cumprida ✓' : ''}</p>` : '';
+  const last = stt.last ? `<p class="small muted" style="margin:4px 0 0">Última vez (${fmtDate(stt.last.date)}${stt.last.prev ? `, ${esc(stt.last.prev)}` : stt.last.level !== stt.level ? `, nível ${lvlNo(c.levels, stt.last.level)}` : ''}): ${stt.last.sets.join(', ')} ${unit}${stt.last.met ? ' · meta cumprida ✓' : ''}</p>` : '';
   let hint = '';
-  if (stt.ready && stt.next && !stt.blocked) hint = `<div class="hint hint-up">Cumpriste a meta em 2 sessões seguidas. Sobe para o nível ${stt.level + 2}: <b>${esc(stt.next.name)}</b> (${caliDose(stt.next)}).<br><button class="btn btn-sm btn-soft" style="margin-top:8px" data-action="cali-level" ${data} data-to="${stt.level + 1}">Subir para o nível ${stt.level + 2}</button></div>`;
+  if (stt.ready && stt.next && !stt.blocked) hint = `<div class="hint hint-up">Cumpriste a meta em 2 sessões seguidas. Sobe para o nível ${lvlNo(c.levels, stt.level + 1)}: <b>${esc(stt.next.name)}</b> (${caliDose(stt.next)}).<br><button class="btn btn-sm btn-soft" style="margin-top:8px" data-action="cali-level" ${data} data-to="${stt.level + 1}">Subir para o nível ${lvlNo(c.levels, stt.level + 1)}</button></div>`;
   else if (stt.ready && stt.blocked) hint = `<div class="hint hint-ctx">Meta cumprida 2 vezes seguidas. O nível seguinte (${esc(stt.next.name)}) só quando ${esc(stt.blocked.title.toLowerCase())} também estiver no último nível (${esc(stt.blocked.levels[stt.blocked.levels.length - 1].name)}). Até lá, mantém e faz as reps mais limpas.</div>`;
   else if (stt.ready && !stt.next) hint = `<div class="hint hint-up">Meta do último nível cumprida 2 vezes seguidas 🌸 Continua: ${hold ? 'acrescenta 5 s por série aos poucos' : 'acrescenta 1 rep por série aos poucos'}.</div>`;
   const goal = stt.next ? `Meta para subir: ${lvl.sets} × ${lvl.target} ${unit} em 2 sessões seguidas` : `Último nível: meta ${lvl.sets} × ${lvl.target} ${unit}`;
   return `<div class="cali" data-cali-block="${key}">
-    <div class="row cali-head"><span class="tag">${esc(c.title)}</span><span class="small muted">nível ${st.level + 1}/${n}</span><span class="spacer"></span>
+    <div class="row cali-head"><span class="tag">${esc(c.title)}</span><span class="small muted">nível ${lvlNo(c.levels, st.level)}/${lvlTop(c.levels)}</span><span class="spacer"></span>
       <button class="btn btn-sm btn-ghost" data-action="cali-level" ${data} data-to="${st.level - 1}" ${st.level ? '' : 'disabled'} aria-label="Nível anterior">◀</button>
       <button class="btn btn-sm btn-ghost" data-action="cali-level" ${data} data-to="${st.level + 1}" ${st.level < n - 1 ? '' : 'disabled'} aria-label="Nível seguinte">▶</button></div>
     <h3 style="margin:6px 0 2px">${esc(lvl.name)} <span class="dose">${caliDose(lvl)}</span></h3>
@@ -3170,7 +3192,7 @@ function renderPlano() {
       </details>`).join('');
     return `<div class="card">
       <div class="row"><h2 style="margin:0">${DIAS[d]} · ${DAY_NAMES[d]}</h2><span class="spacer"></span><span class="small muted">${slots.length} ex. · ${sets} séries · ≈${estimateMinutes(slots)} min</span></div>
-      ${['start', 'end'].filter((at) => caliOfDayAt(d, at).length).map((at) => `<p class="small cali-plan">🤸 ${at === 'end' ? 'No fim do treino (antes dos alongamentos)' : 'Antes do treino'}: ${caliOfDayAt(d, at).map((c) => `<b>${esc(c.title)}</b> (nível ${caliLevel(c.key) + 1}: ${esc(caliLvl(c.key).name)}, ${caliDose(caliLvl(c.key))})`).join(' · ')} · +${caliOfDayAt(d, at).reduce((t, c) => t + caliLvl(c.key).sets, 0)} séries, ~${caliMinutes(d, at)} min</p>`).join('')}
+      ${['start', 'end'].filter((at) => caliOfDayAt(d, at).length).map((at) => `<p class="small cali-plan">🤸 ${at === 'end' ? 'No fim do treino (antes dos alongamentos)' : 'Antes do treino'}: ${caliOfDayAt(d, at).map((c) => `<b>${esc(c.title)}</b> (nível ${lvlNo(c.levels, caliLevel(c.key))}: ${esc(caliLvl(c.key).name)}, ${caliDose(caliLvl(c.key))})`).join(' · ')} · +${caliOfDayAt(d, at).reduce((t, c) => t + caliLvl(c.key).sets, 0)} séries, ~${caliMinutes(d, at)} min</p>`).join('')}
       ${items}
       <button class="btn btn-sm" style="margin-top:10px" data-action="add-ex" data-dow="${d}">+ Adicionar exercício</button>
     </div>`;
@@ -3334,7 +3356,7 @@ function daySummary(dow, iso = todayIso()) {
     const kg = bw ? (w > 0 ? `corpo +${fmtKg(w)} kg` : 'peso do corpo') : w ? `${fmtKg(w)} kg` : '1.ª vez';
     return { name: slot.name, target: `${slot.sets}×${slot.repMin}–${slot.repMax}${repUnit(slot.name) === 's' ? ' s' : ''}`, kg, rir: isHold(slot.name) ? 'por tempo' : `RIR ${rirText(slot.role, en.rirPlus || 0)}`, drop: !!en.drops };
   });
-  const caliRow = (c) => { const l = caliLvl(c.key); return { name: `${c.title}: ${l.name}`, target: `${l.sets}×${l.target}${l.unit === 's' ? ' s' : ''}`, kg: 'peso do corpo', rir: `calistenia, nível ${caliLevel(c.key) + 1}${caliAt(c) === 'end' ? ', no fim' : ''}`, drop: false }; };
+  const caliRow = (c) => { const l = caliLvl(c.key); return { name: `${c.title}: ${l.name}`, target: `${l.sets}×${l.target}${l.unit === 's' ? ' s' : ''}`, kg: 'peso do corpo', rir: `calistenia, nível ${lvlNo(c.levels, caliLevel(c.key))}${caliAt(c) === 'end' ? ', no fim' : ''}`, drop: false }; };
   rows.unshift(...caliOfDayAt(dow, 'start').map(caliRow));
   rows.push(...caliOfDayAt(dow, 'end').map(caliRow));
   return { ...head, done: false, rows, bad: draft.bad ? badText(draft.bad) : null };
@@ -3667,7 +3689,7 @@ main.addEventListener('click', (ev) => {
     if (holder.cali && holder.cali[key] && !holder.cali[key].sets.some((y) => y.done)) delete holder.cali[key];
     else if (holder.cali && holder.cali[key]) { holder.cali[key] = { level: caliLevel(key), sets: [] }; if (ctx === 'home') caliSaveHome(iso2); }
     save(); render();
-    toast(`${CALI_BY[key].title}: nível ${caliLevel(key) + 1} · ${caliLvl(key).name}`);
+    toast(`${CALI_BY[key].title}: nível ${lvlNo(CALI_BY[key].levels, caliLevel(key))} · ${caliLvl(key).name}`);
     return;
   }
   if (a === 'wrist-tick') { const st = nightState(el.dataset.iso); st.wrist = !st.wrist; save(); render(); return; }
