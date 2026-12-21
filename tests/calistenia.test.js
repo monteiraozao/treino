@@ -181,7 +181,7 @@ async function open(browser, day) {
       const p = getPlan(idx);
       return { rules: p.rules, same: before === [1, 2, 3, 5].map((d) => p.days[d].map((s) => s.name).join()).join('|'), hammer: p.days[4].some((s) => s.name === 'Hammer Curl'), valid: planIsValid(p), drops: p.days[4].filter((s) => s.drop).map((s) => s.name) };
     });
-    check(mg.rules === 15 && mg.same && !mg.hammer && mg.valid, `Plano em curso: só sai o 2.º bíceps da quinta, o resto fica (dropsets na quinta: ${mg.drops.join(', ')})`);
+    check(mg.rules === 16 && mg.same && !mg.hammer && mg.valid, `Plano em curso: só sai o 2.º bíceps da quinta, o resto fica (dropsets na quinta: ${mg.drops.join(', ')})`);
     // Plano em curso com as regras 13 (core na sexta + L-sit antes): só sai o core da sexta
     const m13 = await page.evaluate(() => {
       const idx = planIndex(), plan = db.plans[idx];
@@ -193,7 +193,7 @@ async function open(browser, day) {
       const p = getPlan(idx);
       return { rules: p.rules, bad, same: before === [1, 2, 3, 4].map((d) => p.days[d].map((s) => s.name).join()).join('|') && fri === p.days[5].map((s) => s.name).join(), valid: planIsValid(p) };
     });
-    check(m13.rules === 15 && m13.same && m13.valid && m13.bad.some((x) => /core deste dia é o L-sit/.test(x)), `Plano em curso (regras 13): só sai o core da sexta, o resto fica igual («${m13.bad.join('; ')}»)`);
+    check(m13.rules === 16 && m13.same && m13.valid && m13.bad.some((x) => /core deste dia é o L-sit/.test(x)), `Plano em curso (regras 13): só sai o core da sexta, o resto fica igual («${m13.bad.join('; ')}»)`);
     check(!page.errors.length, `Sem erros na página ${page.errors.join(' | ')}`);
 
     // ---------------- 5. Fim de semana: pino contra a parede no separador Noite ----------------

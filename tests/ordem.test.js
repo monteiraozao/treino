@@ -59,7 +59,7 @@ async function open(browser, day) {
       const tue = [S('Lever Lying Leg Curl', 'forca', 4), S('Lever Leg Extension', 'hiper'), S('Lever Seated Leg Curl', 'hiper'), S('45° Hyperextension', 'volume', 2)];
       const r = {
         pulldown: dropIsLast(pull, pull[0]), row: dropIsLast(pull, pull[1]), fly: dropIsLast(pull, pull[2]), curl: dropIsLast(pull, pull[4]),
-        legCurl2: dropIsLast(tue, tue[2]), legExt: dropIsLast(tue, tue[1]),
+        legCurl2: dropIsLast(tue, tue[2]), legCurl1: dropIsLast(tue, tue[0]),
       };
       // 200 planos gerados: nenhum dropset seguido de outro exercício do mesmo músculo
       let bad = [], total = 0, main = 0;
@@ -74,7 +74,7 @@ async function open(browser, day) {
     });
     check(!d.pulldown && d.row, 'Puxada seguida de remada (costas outra vez): sem dropset; a remada, último de costas, pode');
     check(d.fly && d.curl, 'Fly seguido só de tríceps/bíceps e curl no fim: podem ter dropset');
-    check(!d.legCurl2 && d.legExt, 'Terça: leg curl antes da hiperextensão (trabalha os posteriores) não; leg extension sim');
+    check(d.legCurl2 && !d.legCurl1, 'Terça: o último leg curl pode (a hiperextensão é lombar); o 1.º leg curl não');
     check(!d.bad.length, `200 planos: dropsets sempre no último exercício do músculo (${d.total} dropsets; ${d.bad.slice(0, 3).join(', ')})`);
     check(d.main / d.total > 0.97, `Dropsets no músculo principal do dia: ${d.main}/${d.total}`);
 
@@ -98,7 +98,7 @@ async function open(browser, day) {
         allLast: [1, 2, 3, 4, 5].every((dw) => p.days[dw].filter((s) => s.drop).every((s) => dropIsLast(p.days[dw], s))),
       };
     });
-    check(m.rules === 15 && m.same && m.valid, `Plano em curso: regras 15, os mesmos exercícios, válido (seg: ${m.oldMon.join(' → ')}  ⇒  ${m.mon.join(' → ')})`);
+    check(m.rules === 16 && m.same && m.valid, `Plano em curso: regras 16, os mesmos exercícios, válido (seg: ${m.oldMon.join(' → ')}  ⇒  ${m.mon.join(' → ')})`);
     check(!m.pullDrops.includes(m.firstPull) && m.pullDrops.length >= 1 && m.allLast, `Dropset da ${m.firstPull} (seguida de remada) passou para: ${m.pullDrops.join(', ')}`);
 
     // ---------------- 4. Fadiga/contexto com a nova ordem ----------------

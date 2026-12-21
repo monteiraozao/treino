@@ -164,7 +164,7 @@ function checkPlans(n) {
       // compostos de cada músculo antes dos isolamentos desse músculo
       day.forEach((s, j) => { if (L[s.name].type === 'Isolamento' && day.slice(j + 1).some((t) => L[t.name].type === 'Composto' && L[t.name].muscles[0] === L[s.name].muscles[0])) bad(`isolamento antes do composto do mesmo músculo (${s.name})`); });
       // Dropset só no ÚLTIMO exercício desse músculo (nenhum depois o trabalha, nem como secundário)
-      day.forEach((s, j) => { if (s.drop) { const m = L[s.name].muscles[0]; const nxt = day.slice(j + 1).find((t) => L[t.name].muscles.includes(m) || (L[t.name].sec || []).includes(m)); if (nxt) bad(`dropset em ${s.name} e depois ${nxt.name} (mesmo músculo)`); } });
+      day.forEach((s, j) => { if (s.drop) { const m = L[s.name].muscles[0]; const nxt = day.slice(j + 1).find((t) => L[t.name].muscles.includes(m) || (!['hamstrings', 'quads'].includes(m) && (L[t.name].sec || []).includes(m))); if (nxt) bad(`dropset em ${s.name} e depois ${nxt.name} (mesmo músculo)`); } });
       const firstSmall = day.findIndex((s) => ['triceps', 'biceps'].includes(L[s.name].muscles[0]));
       const lastPress = Math.max(...day.map((s, j) => (pressCompOf(s) ? j : -1)));
       if (firstSmall >= 0 && lastPress > firstSmall) bad('tríceps/bíceps antes de um composto');
@@ -200,13 +200,20 @@ function checkPlans(n) {
       }
       if (dow === 4 && bic.length !== 1) bad('Pull: devia ter 1 bíceps (o 2.º saiu para os pull-ups explosivos)');
       // Dropsets: músculo principal do dia, nunca variantes/unilaterais nem compostos pesados
-      const MAIN = { 1: ['chest', 'lats', 'upperback', 'biceps', 'triceps'], 2: ['hamstrings', 'quads'], 3: ['chest', 'triceps', 'shoulders'], 4: ['lats', 'upperback', 'rear', 'biceps'], 5: ['quads', 'hamstrings'] }[dow];
+      const MAIN = { 1: ['chest', 'lats', 'upperback', 'biceps', 'triceps'], 2: ['hamstrings'], 3: ['chest', 'triceps', 'shoulders'], 4: ['lats', 'upperback', 'rear', 'biceps'], 5: ['quads'] }[dow];
       const VAR = /hammer|reverse.*curl|kickback|concentration|zottman|reverse-grip|single-|one-arm|one-leg/i;
       const drops = day.filter((s) => s.drop);
       if (!drops.length || drops.length > 2) bad(`${drops.length} dropsets`);
+      // Pernas: terça só no último leg curl, sexta só na leg extension; gémeos nunca
+      const LEG = { 2: /leg curl/i, 5: /leg extension/i }[dow];
+      if (LEG) {
+        const lastLeg = day.filter((s) => LEG.test(s.name)).pop();
+        if (drops.length !== 1 || drops[0] !== lastLeg) bad(`dropset de pernas em ${drops.map((s) => s.name).join(', ')} e não em ${lastLeg && lastLeg.name}`);
+      }
+      if (drops.some((s) => E(s).muscles.includes('calves'))) bad('dropset nos gémeos');
       for (const s of drops) {
         const e = E(s);
-        if (VAR.test(s.name)) bad(`dropset numa variante (${s.name})`);
+        if (VAR.test(s.name) && s.name !== 'Single-Leg Leg Extension') bad(`dropset numa variante (${s.name})`);
         if (!MAIN.includes(e.muscles[0])) bad(`dropset fora do músculo principal (${s.name})`);
         if (e.type === 'Composto' && s.role === 'forca' && !/pulldown/i.test(s.name) && !/High Row/.test(s.name)) bad(`dropset em composto pesado (${s.name})`);
         dropStats[dow][s.name] = (dropStats[dow][s.name] || 0) + 1;
@@ -309,7 +316,7 @@ function checkPlans(n) {
     if (!dmOk) ok = false;
     console.log(`Dropsets em máquina/polia: ${r.dropMachine}/${r.dropTotal}`);
     if (r.dropMachine / r.dropTotal < 0.8) { ok = false; console.log('  ✗ poucos dropsets em máquina/polia'); }
-    for (const d of [2, 3, 4]) console.log(`  ${['', '', 'Ter', 'Qua', 'Qui'][d]}: ${Object.entries(r.dropStats[d]).sort((a, b) => b[1] - a[1]).slice(0, 6).map(([n, c]) => `${n} ${c}`).join(' · ')}`);
+    for (const d of [2, 3, 4, 5]) console.log(`  ${['', '', 'Ter', 'Qua', 'Qui', 'Sex'][d]}: ${Object.entries(r.dropStats[d]).sort((a, b) => b[1] - a[1]).slice(0, 6).map(([n, c]) => `${n} ${c}`).join(' · ')}`);
     console.log('Peito na semana (segunda→quarta):', JSON.stringify(r.weekAngles));
     console.log(`Push com 4 exercícios (+ dips): ${r.pushShape[4] || 0}/${N} · segunda com press de ombros (peito plano): ${r.monShoulder}`);
     if (!r.monShoulder) { ok = false; console.log('  ✗ o press de ombros nunca aparece na segunda'); }
@@ -413,7 +420,7 @@ function checkPlans(n) {
         noShoulder: !p.days[3].some((s) => LIB[s.name].groups.includes('shoulder_press')), hist: db.sessions.length === nSes && !!lastPerformance('Smith Incline Bench Press'),
         w: db.exercises['Smith Incline Bench Press'].next };
     });
-    const fxOk = fx.rules === 15 && fx.valid && fx.noShoulder && fx.hist && fx.w === 52.5;
+    const fxOk = fx.rules === 16 && fx.valid && fx.noShoulder && fx.hist && fx.w === 52.5;
     console.log(`\nPlano em curso refeito (regras v${fx.rules}): quarta → ${fx.wed.join(' | ')}`);
     console.log(`  sem press de ombros: ${fx.noShoulder ? 'sim' : 'NÃO'} · plano válido: ${fx.valid ? 'sim' : 'NÃO'} · histórico e pesos iguais: ${fx.hist && fx.w === 52.5 ? 'sim' : 'NÃO'}`);
     if (!fxOk) { ok = false; console.log('  ✗', JSON.stringify(fx)); }
