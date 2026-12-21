@@ -142,15 +142,29 @@ function checkPlans(n) {
       }
       if (dow === 5 && names.some((x) => /leg press/i.test(x))) bad('leg press na sexta');
       if (dow === 5) { if (!SQUAT.has(names[0])) bad('principal de sexta não é agachamento'); if (hi.length) bad('peso morto na sexta'); mains[5][names[0]] = (mains[5][names[0]] || 0) + 1; }
-      // Ordem: compostos pesados → compostos → isolamentos grandes → pequenos → lombar → core
+      // Ordem (2026-12-21): empurrar e puxar alternam; dentro de cada lado compostos pesados →
+      // compostos → isolamentos grandes → pequenos; gémeos/lombar/core no fim
       const rank = (s) => { const e = L[s.name], m = e.muscles[0];
         if (m === 'abs' || m === 'obliques') return 5;
         if (legHeavy(s) || trunkHeavy(s)) return 0;
         if (m === 'lowerback') return 4;
         if (e.type === 'Composto' && (SQUAT.has(s.name) || HINGE.has(s.name) || trunkPattern(e))) return 1;
         return ['chest', 'lats', 'upperback', 'quads', 'hamstrings', 'glutes'].includes(m) ? 2 : 3; };
-      const ranks = day.map(rank);
-      if (ranks.some((r, j) => j > 0 && r < ranks[j - 1])) bad('ordem errada');
+      const SIDE = { chest: 'E', shoulders: 'E', triceps: 'E', quads: 'E', lats: 'P', upperback: 'P', rear: 'P', biceps: 'P', traps: 'P', forearms: 'P', hamstrings: 'P' };
+      const sideS = (s) => SIDE[L[s.name].muscles[0]] || '-';
+      for (const sd of ['E', 'P']) {
+        const ranks = day.filter((s) => sideS(s) === sd).map(rank);
+        if (ranks.some((r, j) => j > 0 && r < ranks[j - 1])) bad('ordem errada dentro do empurrar/puxar');
+      }
+      const sides = day.map(sideS);
+      const firstNeutral = sides.indexOf('-');
+      if (firstNeutral >= 0 && sides.slice(firstNeutral).some((x) => x !== '-')) bad('gémeos/lombar/core antes de empurrar/puxar');
+      // alterna: 2 do mesmo lado seguidos só quando o outro lado já acabou
+      sides.forEach((x, j) => { if (j > 0 && x !== '-' && x === sides[j - 1] && sides.slice(j).includes(x === 'E' ? 'P' : 'E')) bad(`empurrar/puxar não alterna (${names[j - 1]} → ${names[j]})`); });
+      // compostos de cada músculo antes dos isolamentos desse músculo
+      day.forEach((s, j) => { if (L[s.name].type === 'Isolamento' && day.slice(j + 1).some((t) => L[t.name].type === 'Composto' && L[t.name].muscles[0] === L[s.name].muscles[0])) bad(`isolamento antes do composto do mesmo músculo (${s.name})`); });
+      // Dropset só no ÚLTIMO exercício desse músculo (nenhum depois o trabalha, nem como secundário)
+      day.forEach((s, j) => { if (s.drop) { const m = L[s.name].muscles[0]; const nxt = day.slice(j + 1).find((t) => L[t.name].muscles.includes(m) || (L[t.name].sec || []).includes(m)); if (nxt) bad(`dropset em ${s.name} e depois ${nxt.name} (mesmo músculo)`); } });
       const firstSmall = day.findIndex((s) => ['triceps', 'biceps'].includes(L[s.name].muscles[0]));
       const lastPress = Math.max(...day.map((s, j) => (pressCompOf(s) ? j : -1)));
       if (firstSmall >= 0 && lastPress > firstSmall) bad('tríceps/bíceps antes de um composto');
@@ -182,7 +196,7 @@ function checkPlans(n) {
       }
       if (dow === 1 && sp.length) {
         monShoulder++;
-        if (sp.length > 1 || /incline/i.test(names[0]) || day[3] !== sp[0]) bad('Upper: press de ombros sem press de peito plano ou fora do lugar');
+        if (sp.length > 1 || /incline/i.test(names[0])) bad('Upper: press de ombros sem press de peito plano');
       }
       if (dow === 4 && bic.length !== 1) bad('Pull: devia ter 1 bíceps (o 2.º saiu para os pull-ups explosivos)');
       // Dropsets: músculo principal do dia, nunca variantes/unilaterais nem compostos pesados
@@ -212,11 +226,14 @@ function checkPlans(n) {
         // Upper: pressão de força → puxada VERTICAL de força → remada composta de hipertrofia → 2–3 isolamentos
         if (!pressComp.includes(day[0]) || day[0].role !== 'forca') bad('Upper: 1.º não é pressão de força');
         if (!/pull-?up|chin-?up|pulldown/i.test(names[1]) || day[1].role !== 'forca') bad('Upper: 2.º não é puxada vertical de força');
-        const r3 = day[2] && E(day[2]);
-        if (!r3 || !/row/i.test(r3.name) || r3.type !== 'Composto' || day[2].role !== 'hiper') bad('Upper: 3.º não é remada composta de hipertrofia');
+        // Depois: 1 remada composta de hipertrofia, alternada com o empurrar
+        // (ex. press → puxada → fly → remada → tríceps → bíceps)
+        const rows = day.slice(2).filter((s) => /row/i.test(s.name) && E(s).type === 'Composto' && s.role === 'hiper');
+        if (rows.length !== 1) bad('Upper: sem 1 remada composta de hipertrofia');
+        const r3 = rows[0] && E(rows[0]);
         upperRows[r3 ? r3.name : '?'] = (upperRows[r3 ? r3.name : '?'] || 0) + 1;
         if (pressComp.length !== 1 + sp.length || pullComp.length !== 2) bad('Upper: compostos a mais');
-        const iso = day.slice(3 + sp.length);
+        const iso = day.slice(2).filter((s) => s !== rows[0] && !sp.includes(s));
         if (iso.length < 2 || iso.length > 3 || iso.some((s) => E(s).type !== 'Isolamento' || !['chest', 'shoulders', 'biceps', 'triceps'].includes(E(s).muscles[0]))) bad('Upper: não acaba com 2–3 isolamentos de peito/ombro/braços');
         const side = (ms) => day.filter((s) => ms.includes(E(s).muscles[0])).reduce((t, s) => t + s.sets, 0);
         if (Math.abs(side(['chest', 'shoulders', 'triceps']) - side(['lats', 'upperback', 'rear', 'biceps'])) > 3) bad('Upper desequilibrado');
@@ -396,7 +413,7 @@ function checkPlans(n) {
         noShoulder: !p.days[3].some((s) => LIB[s.name].groups.includes('shoulder_press')), hist: db.sessions.length === nSes && !!lastPerformance('Smith Incline Bench Press'),
         w: db.exercises['Smith Incline Bench Press'].next };
     });
-    const fxOk = fx.rules === 14 && fx.valid && fx.noShoulder && fx.hist && fx.w === 52.5;
+    const fxOk = fx.rules === 15 && fx.valid && fx.noShoulder && fx.hist && fx.w === 52.5;
     console.log(`\nPlano em curso refeito (regras v${fx.rules}): quarta → ${fx.wed.join(' | ')}`);
     console.log(`  sem press de ombros: ${fx.noShoulder ? 'sim' : 'NÃO'} · plano válido: ${fx.valid ? 'sim' : 'NÃO'} · histórico e pesos iguais: ${fx.hist && fx.w === 52.5 ? 'sim' : 'NÃO'}`);
     if (!fxOk) { ok = false; console.log('  ✗', JSON.stringify(fx)); }

@@ -74,7 +74,8 @@ const TEMPLATES = {
   // volume no fim do treino (no máximo 2 desses por treino).
   1: [ // Upper — 18 séries. 1 pressão de força + 1 puxada VERTICAL de força,
        // depois 1 remada composta de hipertrofia (barra, T-bar, sentada ou apoiada)
-       // e 3 isolamentos (peito, bíceps, tríceps).
+       // e 3 isolamentos (peito, bíceps, tríceps). sortDay alterna empurrar e puxar:
+       // press → puxada → fly → remada → tríceps → bíceps.
     T('forca', ['press_heavy'], 4, [5, 8]),
     T('forca', ['vpull_heavy'], 4, [5, 8]),
     T('hiper', ['row_hyp'], 3, [8, 12]),
@@ -449,7 +450,7 @@ const planNames = (plan) => (plan ? Object.values(plan.days).flat().map((s) => s
 //     movimento pesado 2 vezes (ex. 2 supinos pesados).
 // Se o plano gerado falhar, é gerado de novo.
 // ---------------------------------------------------------------------
-const RULES_VERSION = 14; // sobe quando as regras mudam: o plano atual é refeito
+const RULES_VERSION = 15; // sobe quando as regras mudam: o plano atual é refeito
 const LEG_PATTERNS = ['squat', 'hinge'];
 const PATTERN_PT = { squat: 'agachamento', hinge: 'peso morto', hpress: 'supino', vpress: 'press de ombros', row: 'remada', vpull: 'puxada' };
 const DAY_PATTERN = { 2: 'ham', 5: 'squat' }; // principal obrigatório: terça leg curl/pull-through, sexta agachamento
@@ -517,9 +518,9 @@ function dayProblems(dow, slots) {
   if (dupFam) errs.push(`2 variações do mesmo movimento (${slots.filter((s) => movementFamily(s.name) === dupFam).map((s) => s.name).join(' + ')})`);
   errs.push(...balanceProblems(dow, slots));
   errs.push(...setsArmsChestProblems(dow, slots));
-  const keys = slots.map(orderKey);
-  const k = keys.findIndex((x, j) => j > 0 && x < keys[j - 1]);
-  if (k > 0) errs.push(`ordem: ${slots[k].name} tem de vir antes de ${slots[k - 1].name}`);
+  const sorted = sortDay(slots);
+  const k = sorted.findIndex((x, j) => x !== slots[j]);
+  if (k >= 0) errs.push(`ordem: ${sorted[k].name} tem de vir antes de ${slots[k].name}`);
   if (slots.some((s) => BANNED.test(s.name))) errs.push('exercício proibido');
   if (new Set(slots.map((s) => s.name)).size !== slots.length) errs.push('exercício repetido');
   return errs;
@@ -573,7 +574,14 @@ const repUnit = (name) => ((LIB[name] || {}).hold ? 's' : 'reps');
 
 // ORDEM NO TREINO: compostos pesados → outros compostos dos padrões principais
 // → isolamentos de músculos grandes → músculos pequenos → lombar → core.
-// (ex. nunca tríceps antes de dips ou supino). Empates mantêm a ordem do molde.
+// (ex. nunca tríceps antes de dips ou supino). Empates: compostos antes de
+// isolamentos, depois a ordem do molde.
+// EMPURRAR ↔ PUXAR (2026-12-21): os exercícios de empurrar (peito, ombros, tríceps,
+// quadríceps) e de puxar (dorsais, costas, deltoide posterior, bíceps, posteriores)
+// alternam, ex. press de peito → puxada → fly → remada → tríceps → bíceps. Dentro de
+// cada lado a ordem acima mantém-se, por isso os compostos de cada músculo vêm
+// sempre antes dos isolamentos desse músculo. Gémeos, lombar e core ficam no fim.
+// No Push e no Pull (só um lado) fica a ordem de sempre.
 const BIG_MUSCLES = ['chest', 'lats', 'upperback', 'quads', 'hamstrings', 'glutes'];
 function orderKey(slot) {
   const ex = LIB[slot.name] || RETIRED[slot.name];
@@ -585,7 +593,31 @@ function orderKey(slot) {
   if (ex.type === 'Composto' && movePattern(ex) && !ex.light) return 1;
   return BIG_MUSCLES.includes(m) ? 2 : 3;
 }
-const sortDay = (slots) => slots.map((s, j) => [orderKey(s), j, s]).sort((a, b) => a[0] - b[0] || a[1] - b[1]).map((x) => x[2]);
+const SIDE_OF = {
+  chest: 'push', shoulders: 'push', triceps: 'push', quads: 'push',
+  lats: 'pull', upperback: 'pull', rear: 'pull', biceps: 'pull', traps: 'pull', forearms: 'pull', hamstrings: 'pull',
+};
+const sideOf = (slot) => SIDE_OF[((LIB[slot.name] || RETIRED[slot.name] || {}).muscles || [])[0]] || null;
+function sortDay(slots) {
+  const comp = (s) => ((LIB[s.name] || RETIRED[s.name] || {}).type === 'Composto' ? 0 : 1);
+  const ranked = slots.map((s, j) => [orderKey(s), comp(s), j, s])
+    .sort((a, b) => a[0] - b[0] || a[1] - b[1] || a[2] - b[2]);
+  const lists = { push: [], pull: [] }, rest = [];
+  for (const x of ranked) { const sd = sideOf(x[3]); (sd ? lists[sd] : rest).push(x); }
+  // Começa pelo lado do exercício principal: força primeiro, depois o mais pesado, depois o molde
+  const before = (a, b) => (a[3].role !== 'forca') - (b[3].role !== 'forca') || a[0] - b[0] || a[2] - b[2];
+  const out = [];
+  let last = null;
+  while (lists.push.length || lists.pull.length) {
+    let next;
+    if (!lists.pull.length) next = 'push';
+    else if (!lists.push.length) next = 'pull';
+    else if (last) next = last === 'push' ? 'pull' : 'push';      // alterna
+    else next = before(lists.push[0], lists.pull[0]) <= 0 ? 'push' : 'pull'; // começa pelo mais pesado
+    out.push(lists[next].shift()[3]); last = next;
+  }
+  return [...out, ...rest.map((x) => x[3])]; // gémeos, abdução/adução, lombar e core no fim
+}
 const exOf = (s) => LIB[s.name] || {};
 const isPressComp = (e) => e.type === 'Composto' && (['hpress', 'vpress'].includes(movePattern(e)) || (e.muscles || [])[0] === 'triceps');
 const isPullComp = (e) => ['row', 'vpull'].includes(movePattern(e));
@@ -682,14 +714,17 @@ function balanceProblems(dow, slots) {
   if (dow === 1) {
     if (!exs[0] || !isPressComp(exs[0]) || slots[0].role !== 'forca') errs.push('o 1.º exercício tem de ser uma pressão de força');
     if (!exs[1] || !isVertPull(exs[1]) || slots[1].role !== 'forca') errs.push('o 2.º exercício tem de ser uma puxada vertical de força');
-    if (!exs[2] || !isHypRow(exs[2]) || slots[2].role !== 'hiper') errs.push('o 3.º exercício tem de ser uma remada composta de hipertrofia');
-    // Press de ombros (sentado, com encosto) só quando o press de peito é plano, logo a seguir à remada
+    // Depois do press e da puxada: 1 remada composta de hipertrofia (alterna com o
+    // empurrar: press → puxada → fly ou press de ombros → remada → braços)
+    const rest = slots.slice(2);
+    const rows = rest.filter((s) => isHypRow(exOf(s)) && s.role === 'hiper');
+    if (rows.length !== 1) errs.push('o Upper tem 1 remada composta de hipertrofia');
+    // Press de ombros (sentado, com encosto) só quando o press de peito é plano
     const sp = shoulderPress.length;
     if (sp > 1) errs.push('mais de 1 press de ombros');
     if (sp && (!exs[0] || chestAngle(exs[0]) !== 'plano')) errs.push('press de ombros só quando o press de peito é plano');
-    if (sp && !(exs[3] && (exs[3].groups || []).includes('shoulder_press'))) errs.push('o press de ombros vem logo a seguir à remada');
-    const iso = exs.slice(sp ? 4 : 3);
-    if (iso.some((e) => isPressComp(e) || isPullComp(e))) errs.push('depois da remada só isolamentos');
+    const iso = rest.filter((s) => s !== rows[0] && !(exOf(s).groups || []).includes('shoulder_press')).map(exOf);
+    if (iso.some((e) => isPressComp(e) || isPullComp(e))) errs.push('além da remada (e do press de ombros) só isolamentos');
     if (iso.length < 2 || iso.length > 3) errs.push('o Upper tem de acabar com 2–3 isolamentos');
     if (iso.some((e) => !['chest', 'shoulders', 'biceps', 'triceps'].includes((e.muscles || [])[0]))) errs.push('os isolamentos do Upper são de peito, ombro ou braços');
     const side = (list) => slots.filter((s) => list.includes((exOf(s).muscles || [])[0])).reduce((t, s) => t + (s.sets || 0), 0);
@@ -911,6 +946,10 @@ function generatePlan(idx, avoid = [], keep = {}, base = null) {
     plan.warmup = { ...((base && base.warmup) || {}) };
     plan.stretch = { ...((base && base.stretch) || {}) };
     addDropsets(plan, db.plans[idx - 1], redo, true); // antes dos alongamentos: pode trocar um exercício
+    // Dropset no músculo principal do dia e no último exercício desse músculo: se num dia não
+    // couber (ex. terça com a leg extension a uma perna e os leg curls antes da hiperextensão),
+    // sorteia de novo; só no fim aceita o dropset noutro músculo.
+    if (attempt < 150 && redo.some((d) => !plan.days[d].some((s) => s.drop && dropMain(s, d)))) continue;
     addRoutines(plan, db.plans[idx - 1], redo);
     if (prio.groups.length) { const b = boostPlan(plan, prio.groups, redo); if (Object.keys(b).length) plan.boost = b; }
     if (prio.stagnant.length) plan.swappedStagnant = prio.stagnant.filter((n) => !planNames(plan).includes(n));
@@ -1028,14 +1067,36 @@ function dropScore(slot, dow) {
   const ex = LIB[slot.name];
   return (dropMain(slot, dow) ? 4 : 0) + (dropPrio(slot, dow) ? 2 : 0) + (ex.equip !== 'Halteres' ? 2 : 0) + (ex.type === 'Isolamento' ? 1 : 0) + Math.random() * 1.5;
 }
-// Candidatos do dia: só o 1.º exercício de bíceps/tríceps (o principal); de preferência músculo principal
+// Dropset só no ÚLTIMO exercício desse músculo no treino (2026-12-21): nenhum exercício
+// depois dele pode trabalhar o mesmo músculo, nem como secundário
+// (ex. puxada com dropset e depois remada: não; fly com dropset e depois tríceps: sim).
+function dropIsLast(slots, slot) {
+  const m = ((LIB[slot.name] || {}).muscles || [])[0];
+  const i = slots.indexOf(slot);
+  if (!m || i < 0) return false;
+  return !slots.slice(i + 1).some((t) => { const e = LIB[t.name] || RETIRED[t.name] || {}; return (e.muscles || []).includes(m) || (e.sec || []).includes(m); });
+}
+// Tira os dropsets que deixaram de estar no último exercício do músculo (nova ordem,
+// troca de exercício…) e, se o dia ficar sem nenhum, escolhe outro onde caiba.
+function fixDrops(plan, prev, dows = [1, 2, 3, 4, 5]) {
+  let changed = false;
+  for (const dow of dows) {
+    const slots = plan.days[dow] || [];
+    const had = slots.some((s) => s.drop);
+    for (const s of slots) if (s.drop && !dropIsLast(slots, s)) { delete s.drop; changed = true; }
+    if (had && !slots.some((s) => s.drop)) addDropsets(plan, prev, [dow]);
+  }
+  return changed;
+}
+// Candidatos do dia: só o 1.º exercício de bíceps/tríceps (o principal) e só o último
+// exercício de cada músculo; de preferência músculo principal
 function dropCands(slots, dow, allowCore = false) {
   const seenArm = new Set();
   const ok = slots.filter((s) => {
     const ex = LIB[s.name] || {}, m = (ex.muscles || [])[0];
     const firstArm = !isArm(ex) || !seenArm.has(m);
     if (isArm(ex)) seenArm.add(m);
-    return firstArm && canDropset(s.name, s.role, allowCore);
+    return firstArm && canDropset(s.name, s.role, allowCore) && dropIsLast(slots, s);
   });
   const main = ok.filter((s) => dropMain(s, dow));
   return main.length ? main : ok;
@@ -1172,6 +1233,7 @@ function findReplacement(plan, dow, i, prevPlan, opts = {}) {
     if (!usable(e) || !coreLevelOk(e) || used.has(e.name)) return false;
     if (opts.drop && !(canDropset(e.name, slot.role) && (DROP_MAIN[dow] || []).includes(e.muscles[0]))) return false;
     const day = sortDay(plan.days[dow].map((s, j) => (j === i ? { ...s, name: e.name } : s)));
+    if (opts.drop && !dropIsLast(day, day.find((s) => s.name === e.name))) return false;
     if (dayProblems(dow, day).length) return false;
     const vol = weekProbs({ ...plan, days: { ...plan.days, [dow]: day } });
     return vol === 0 || vol <= volBefore;
@@ -1227,6 +1289,7 @@ function replaceSlot(idx, dow, i, opts = {}) {
     if (!plan.days[dow].some((s) => s.drop)) addDropsets(plan, db.plans[idx - 1], [dow]);
   }
   plan.days[dow] = sortDay(plan.days[dow]);
+  fixDrops(plan, db.plans[idx - 1], [dow]); // a nova ordem pode pôr outro exercício do músculo depois do dropset
   return ex;
 }
 // Core: passa para a variante seguinte mais difícil, no plano atual (e nos já gerados a seguir).
@@ -1295,6 +1358,7 @@ function getPlan(idx) {
   }
   if (idx >= planIndex() && db.plans[idx].rules === 12) migrateRules12(idx);
   if (idx >= planIndex() && db.plans[idx].rules === 13) migrateRules13(idx);
+  if (idx >= planIndex() && db.plans[idx].rules === 14) migrateRules14(idx);
   if (idx >= planIndex() && (db.plans[idx].rules !== RULES_VERSION || !planIsValid(db.plans[idx]))) refreshPlanRules(idx);
   if (idx >= planIndex() && planNames(db.plans[idx]).some((n) => !usableName(n))) { swapUnavailable(idx); save(); }
   if (!db.plans[idx].warmup || (idx >= planIndex() && db.plans[idx].routinesV !== ROUTINES_VERSION)) { // planos antigos
@@ -1324,9 +1388,23 @@ function migrateRules13(idx) {
   const plan = db.plans[idx];
   const lsitDays = [1, 2, 3, 4, 5].filter((d) => caliOfDay(d).some((c) => c.muscles.includes('abs')));
   for (const d of lsitDays) plan.days[d] = (plan.days[d] || []).filter((s) => !(exOf(s).groups || []).includes('core_stab'));
+  plan.rules = 14; // a seguir, migrateRules14 (que valida o plano)
+  for (const k of Object.keys(db.drafts)) if (lsitDays.includes(db.drafts[k].dow) && !draftStarted(db.drafts[k])) delete db.drafts[k];
+  save();
+}
+// Regras 14 → 15 (2026-12-21): empurrar e puxar alternam (ex. press → puxada → fly →
+// remada → braços) e o dropset só fica no ÚLTIMO exercício de cada músculo. Sem refazer
+// o plano: os mesmos exercícios na nova ordem; um dropset que ficou antes de outro
+// exercício do mesmo músculo passa para outro. Se assim não ficar válido, refaz como de costume.
+function migrateRules14(idx) {
+  const plan = db.plans[idx];
+  const before = Object.fromEntries([1, 2, 3, 4, 5].map((d) => [d, (plan.days[d] || []).map((s) => `${s.name}${s.drop ? '↘' : ''}`).join('|')]));
+  for (const d of [1, 2, 3, 4, 5]) if (plan.days[d]) plan.days[d] = sortDay(plan.days[d]);
+  fixDrops(plan, db.plans[idx - 1]);
   if (!planIsValid(plan)) return; // refreshPlanRules trata disto
   plan.rules = RULES_VERSION;
-  for (const k of Object.keys(db.drafts)) if (lsitDays.includes(db.drafts[k].dow) && !draftStarted(db.drafts[k])) delete db.drafts[k];
+  const changed = [1, 2, 3, 4, 5].filter((d) => (plan.days[d] || []).map((s) => `${s.name}${s.drop ? '↘' : ''}`).join('|') !== before[d]);
+  for (const k of Object.keys(db.drafts)) if (changed.includes(db.drafts[k].dow) && !draftStarted(db.drafts[k])) delete db.drafts[k];
   save();
 }
 // Regras novas (ou plano inválido): refaz o plano atual/futuro. Só fica igual
@@ -1600,7 +1678,9 @@ function combineDays(a, b) {
   }
   let total = out.reduce((t, s) => t + s.sets, 0);
   while (total > 20 && out.length) { const last = out.pop(); total -= last.sets; }
-  return sortDay(out);
+  const sorted = sortDay(out);
+  for (const s of sorted) if (s.drop && !dropIsLast(sorted, s)) delete s.drop; // dropset só no último do músculo
+  return sorted;
 }
 function chooseMissed(choice, iso = todayIso()) {
   const m = missedYesterday(iso);
@@ -3179,7 +3259,8 @@ function renderPlano() {
           <label class="field">Reps mín.<input type="number" inputmode="numeric" min="1" data-edit="repMin" data-dow="${d}" data-i="${i}" value="${slot.repMin}"></label>
           <label class="field">Reps máx.<input type="number" inputmode="numeric" min="1" data-edit="repMax" data-dow="${d}" data-i="${i}" value="${slot.repMax}"></label>
         </div>
-        <label class="checkline ${canDropset(slot.name, slot.role, true) ? '' : 'muted'}"><input type="checkbox" data-edit="drop" data-dow="${d}" data-i="${i}" ${slot.drop ? 'checked' : ''} ${canDropset(slot.name, slot.role, true) ? '' : 'disabled'}> Dropset na última série${canDropset(slot.name, slot.role, true) ? '' : ' (só máquinas, polias e halteres; não em força)'}</label>
+        ${(() => { const can = canDropset(slot.name, slot.role, true), last = dropIsLast(slots, slot);
+          return `<label class="checkline ${can && last ? '' : 'muted'}"><input type="checkbox" data-edit="drop" data-dow="${d}" data-i="${i}" ${slot.drop ? 'checked' : ''} ${can && last ? '' : 'disabled'}> Dropset na última série${!can ? ' (só máquinas, polias e halteres; não em força)' : !last ? ' (só no último exercício deste músculo no treino)' : ''}</label>`; })()}
         <div class="row">
           <button class="btn btn-sm" data-action="move-ex" data-dir="-1" data-dow="${d}" data-i="${i}">↑</button>
           <button class="btn btn-sm" data-action="move-ex" data-dir="1" data-dow="${d}" data-i="${i}">↓</button>
@@ -3934,14 +4015,14 @@ main.addEventListener('change', (ev) => {
     const slot = db.plans[idx].days[dow][i];
     if (k === 'name' || k === 'role') {
       if (k === 'name' && BANNED.test(el.value)) { el.value = slot.name; return toast('Esse exercício não é permitido'); }
-      const trial = db.plans[idx].days[dow].map((s, j) => (j === i ? { ...s, [k]: el.value } : s));
+      const trial = sortDay(db.plans[idx].days[dow].map((s, j) => (j === i ? { ...s, [k]: el.value } : s))); // a ordem refaz-se sozinha
       const errs = dayProblems(dow, trial);
       const otherDay = k === 'name' && [1, 2, 3, 4, 5].find((d) => d !== dow && (db.plans[idx].days[d] || []).some((s) => s.name === el.value));
       if (otherDay) errs.unshift(`${el.value} já está em ${DIAS[otherDay]}`);
       if (errs.length) { el.value = slot[k]; return toast(`⚠️ Não dá: ${errs[0]}`); }
       slot[k] = el.value;
     }
-    else if (k === 'drop') slot.drop = el.checked;
+    else if (k === 'drop') slot.drop = el.checked && dropIsLast(db.plans[idx].days[dow], slot);
     else if (k === 'sets') {
       const v = Math.max(1, parseInt(el.value, 10) || 1);
       const errs = dayProblems(dow, db.plans[idx].days[dow].map((s, j) => (j === i ? { ...s, sets: v } : s)));
@@ -3952,10 +4033,14 @@ main.addEventListener('change', (ev) => {
     if (slot.drop && !canDropset(slot.name, slot.role, true)) slot.drop = false; // nunca em barra/força
     if (!slot.drop) delete slot.drop;
     if (slot.repMin > slot.repMax) [slot.repMin, slot.repMax] = [slot.repMax, slot.repMin];
+    if (k === 'name' || k === 'role') { // nova ordem (empurrar ↔ puxar) e dropset só no último do músculo
+      db.plans[idx].days[dow] = sortDay(db.plans[idx].days[dow]);
+      fixDrops(db.plans[idx], db.plans[idx - 1], [dow]);
+    }
     for (const key of Object.keys(db.drafts)) if (db.drafts[key].dow === dow) delete db.drafts[key];
     save();
     if (k === 'name' || k === 'role') {
-      render(); restoreOpenEditor(dow, i); toast('Guardado');
+      render(); restoreOpenEditor(dow, db.plans[idx].days[dow].indexOf(slot)); toast('Guardado');
       return;
     }
     el.closest('details').querySelector('summary').innerHTML =
