@@ -1076,28 +1076,83 @@ function dropIsLast(slots, slot) {
   if (!m || i < 0) return false;
   return !slots.slice(i + 1).some((t) => { const e = LIB[t.name] || RETIRED[t.name] || {}; return (e.muscles || []).includes(m) || (e.sec || []).includes(m); });
 }
-// Tira os dropsets que deixaram de estar no último exercício do músculo (nova ordem,
-// troca de exercício…) e, se o dia ficar sem nenhum, escolhe outro onde caiba.
-function fixDrops(plan, prev, dows = [1, 2, 3, 4, 5]) {
-  let changed = false;
-  for (const dow of dows) {
-    const slots = plan.days[dow] || [];
-    const had = slots.some((s) => s.drop);
-    for (const s of slots) if (s.drop && !dropIsLast(slots, s)) { delete s.drop; changed = true; }
-    if (had && !slots.some((s) => s.drop)) addDropsets(plan, prev, [dow]);
-  }
-  return changed;
-}
-// Candidatos do dia: só o 1.º exercício de bíceps/tríceps (o principal) e só o último
-// exercício de cada músculo; de preferência músculo principal
-function dropCands(slots, dow, allowCore = false) {
+// Exercícios do treino onde cabe um dropset: só o 1.º de bíceps/tríceps (o principal),
+// só o último exercício de cada músculo e as regras de sempre (canDropset).
+function dropEligible(slots, allowCore = false) {
   const seenArm = new Set();
-  const ok = slots.filter((s) => {
+  return slots.filter((s) => {
     const ex = LIB[s.name] || {}, m = (ex.muscles || [])[0];
     const firstArm = !isArm(ex) || !seenArm.has(m);
     if (isArm(ex)) seenArm.add(m);
     return firstArm && canDropset(s.name, s.role, allowCore) && dropIsLast(slots, s);
   });
+}
+// Pontuação fixa (sem sorteio) para escolher para onde passa um dropset
+function dropRank(slot, dow) {
+  const ex = LIB[slot.name] || {};
+  return (dropMain(slot, dow) ? 4 : 0) + (dropPrio(slot, dow) ? 2 : 0) + (ex.equip !== 'Halteres' ? 2 : 0) + (ex.type === 'Isolamento' ? 1 : 0);
+}
+const dropGroup = (name) => VOL_OF[((LIB[name] || RETIRED[name] || {}).muscles || [])[0]] || null;
+// Um dropset que não pode ficar em `from` passa (2026-12-21, pedido do Monteiro) para:
+//   1.º o ÚLTIMO exercício elegível do mesmo grupo muscular no treino;
+//   2.º outro exercício elegível (de outro músculo que ainda não tenha dropset, o
+//       músculo principal do dia primeiro). null = não há nenhum elegível.
+function dropTarget(slots, dow, from, taken, ok) {
+  const free = ok.filter((s) => s !== from && !taken.includes(s));
+  if (!free.length) return null;
+  const g = dropGroup(from.name);
+  const same = free.filter((s) => g && dropGroup(s.name) === g);
+  if (same.length) return same.sort((a, b) => slots.indexOf(b) - slots.indexOf(a))[0];
+  const usedG = new Set(taken.map((s) => dropGroup(s.name)));
+  return free.slice().sort((a, b) => (usedG.has(dropGroup(a.name)) - usedG.has(dropGroup(b.name)))
+    || dropRank(b, dow) - dropRank(a, dow) || slots.indexOf(b) - slots.indexOf(a))[0];
+}
+// Escolhe os dropsets de um treino a partir dos do plano: os que podem ficar ficam; os
+// outros passam para outro exercício (dropTarget). Cada treino fica com 1–2 dropsets,
+// e só fica sem nenhum se não houver nenhum exercício elegível.
+function redistributeDrops(slots, dow, ok) {
+  const planned = slots.filter((s) => s.drop);
+  const keep = planned.filter((s) => ok.includes(s));
+  const moved = {};
+  for (const s of planned) {
+    if (keep.includes(s)) continue;
+    const t = dropTarget(slots, dow, s, keep, ok);
+    if (t) { keep.push(t); moved[t.id] = s.name; }
+  }
+  if (!keep.length && ok.length) keep.push(ok.slice().sort((a, b) => dropRank(b, dow) - dropRank(a, dow) || slots.indexOf(b) - slots.indexOf(a))[0]);
+  return { keep: keep.slice(0, 2), moved };
+}
+// No plano: tira os dropsets que deixaram de caber (nova ordem, troca de exercício, peso
+// mínimo, «Sem dropset aqui»…) e passa-os para outro exercício, sem mudar quantos há.
+function fixDrops(plan, prev, dows = [1, 2, 3, 4, 5]) {
+  let changed = false;
+  for (const dow of dows) {
+    const slots = plan.days[dow] || [];
+    if (!slots.length) continue;
+    let ok = dropEligible(slots);
+    if (!ok.length) ok = dropEligible(slots, true); // último recurso: abdominal em máquina/polia
+    const { keep } = redistributeDrops(slots, dow, ok);
+    for (const s of slots) {
+      const want = keep.includes(s);
+      if (!!s.drop !== want) { changed = true; if (want) s.drop = true; else delete s.drop; }
+    }
+  }
+  return changed;
+}
+// No treino de hoje: além disso, sem dropset na 1.ª vez de um exercício (sem pesos para
+// calcular os drops) nem se o peso de hoje −25% ficar abaixo do mínimo. Nesses casos o
+// dropset passa para outro exercício do treino. Devolve { ids, moved: {id: de onde veio} }.
+function dropsToday(slots, dow, wOf = () => undefined) {
+  const today = (s) => hasWeightHistory(s.name) && dropPossible(s.name, wOf(s) || knownWeight(s.name));
+  let ok = dropEligible(slots).filter(today);
+  if (!ok.length) ok = dropEligible(slots, true).filter(today);
+  const { keep, moved } = redistributeDrops(slots, dow, ok);
+  return { ids: new Set(keep.map((s) => s.id)), moved };
+}
+// Candidatos do dia: só o 1.º exercício de bíceps/tríceps (o principal) e só o último
+// exercício de cada músculo; de preferência músculo principal
+function dropCands(slots, dow, allowCore = false) {
+  const ok = dropEligible(slots, allowCore);
   const main = ok.filter((s) => dropMain(s, dow));
   return main.length ? main : ok;
 }
@@ -1367,6 +1422,7 @@ function getPlan(idx) {
     save();
   }
   if (!db.plans[idx].dropsets) { addDropsets(db.plans[idx], db.plans[idx - 1]); save(); } // planos de antes dos dropsets
+  if (idx >= planIndex() && fixDrops(db.plans[idx], db.plans[idx - 1])) save(); // dropset que deixou de caber passa para outro
   return db.plans[idx];
 }
 // Regras 12 → 13 (2026-12-17): o muscle-up a puxar passou para a quinta. Sem refazer o
@@ -2063,9 +2119,14 @@ function getDraft(iso, dow) {
   const slots = daySlots(dow, iso);
   const names = slots.map((s) => s.name);
   const mod = draftMods(draft, iso); // check-in ajustado (−1 série, RIR +1) ou semana leve (−1 série, −10%)
+  // Dropsets de hoje: os do plano; se um não puder ficar (1.ª vez, peso mínimo, outro
+  // exercício do mesmo músculo a seguir…), passa para outro exercício elegível
+  const entryOf = (slot) => draft.entries.find((e) => e.slotId === slot.id && e.exercise === slot.name);
+  const wOf = (slot) => { const e = entryOf(slot); if (!e) return undefined; const ws = e.sets.map((x) => num(x.w)).filter((w) => w > 0); return ws.length ? ws[ws.length - 1] : undefined; };
+  const dt = dropsToday(slots, dow, wOf);
   draft.entries = slots.map((slot, i) => {
-    // Dropset só a partir da 2.ª vez (sem histórico de peso não há pesos para calcular)
-    const dropToday = slot.drop && hasWeightHistory(slot.name);
+    const dropToday = dt.ids.has(slot.id);
+    const dropFrom = dt.moved[slot.id];
     const nSets = mod.minusSet ? Math.max(1, slot.sets - 1) : slot.sets;
     const ex = draft.entries.find((e) => e.slotId === slot.id && e.exercise === slot.name);
     if (ex) {
@@ -2073,7 +2134,8 @@ function getDraft(iso, dow) {
       while (ex.sets.length > nSets && !ex.sets[ex.sets.length - 1].done) ex.sets.pop();
       while (ex.sets.length < nSets) ex.sets.push({ w: (ex.sets[0] || {}).w || '', r: '', rir: null, done: false });
       if (dropToday && !ex.drops) ex.drops = newDrops();
-      if (!dropToday) delete ex.drops;
+      if (!dropToday && !(ex.drops || []).some((d) => d.done)) delete ex.drops; // um drop já feito fica
+      if (dropFrom && ex.drops) ex.dropFrom = dropFrom; else delete ex.dropFrom;
       ex.rirPlus = mod.rirPlus;
       return ex;
     }
@@ -2089,6 +2151,7 @@ function getDraft(iso, dow) {
       ...(sug.note ? { ctxNote: sug.note } : {}),
       ...(mod.wFactor !== 1 ? { deloadNote: true } : {}),
       ...(dropToday ? { drops: newDrops() } : {}),
+      ...(dropToday && dropFrom ? { dropFrom } : {}),
     };
   });
   for (const c of caliOfDay(dow)) caliState(draft, c.key);
@@ -2599,7 +2662,7 @@ function renderTreino() {
     <button class="btn btn-block sum-open" data-action="summary">📋 Resumo do dia</button>
     ${warmupCard(plan.warmup[dow] || [], draft)}
     ${caliCard(dow, draft, 'start')}
-    ${slots.map((slot, i) => exerciseCard(slot, draft.entries[i], i === firstStrengthIndex(slots) ? draft : null)).join('')}
+    ${slots.map((slot, i) => exerciseCard(slot, draft.entries[i], i === firstStrengthIndex(slots) ? draft : null, { draft, slots })).join('')}
     ${caliCard(dow, draft, 'end')}
     ${stretchCard(plan.stretch[dow] || [], draft)}
     ${CARDIO_DAYS.includes(dow) ? cardioCard(draft) : ''}
@@ -2896,7 +2959,7 @@ function refreshRamp(card, slot, entry) {
   el.outerHTML = rampBlock(slot, entry, draft);
 }
 
-function exerciseCard(slot, entry, rampDraft = null) {
+function exerciseCard(slot, entry, rampDraft = null, day = null) {
   const ex = LIB[slot.name] || { equip: '', type: '', muscles: [] };
   const st = db.exercises[slot.name] || {};
   const last = lastPerformance(slot.name);
@@ -2936,14 +2999,15 @@ function exerciseCard(slot, entry, rampDraft = null) {
     ${entry.deloadNote ? '<div class="hint hint-ctx">Semana leve: peso −10% e menos 1 série.</div>' : ''}
     ${isBodyweight(slot.name) && num(entry.sets[0].w) > 0 ? `<div class="hint hint-ctx">Peso = peso extra das caneleiras (${fmtKg(num(entry.sets[0].w))} kg).</div>` : ''}
     ${st.slow && isBodyweight(slot.name) ? '<div class="hint hint-up">Sem mais peso para pôr: descida em 4 s ou pausa de 1–2 s em cima em todas as reps.</div>' : ''}
-    ${slot.drop && !entry.drops ? '<div class="drop-note">Dropset <b>a partir da 2.ª vez</b>: hoje ainda não há pesos teus para calcular os drops. Faz a última série normal.</div>' : ''}
+    ${slot.drop && !entry.drops && day ? dropAwayNote(slot, day) : ''}
+    ${entry.dropFrom ? `<div class="drop-note">Dropset de hoje <b>passou para aqui</b> (em vez de ${esc(entry.dropFrom)}).</div>` : ''}
     ${rampDraft ? rampBlock(slot, entry, rampDraft) : ''}
     ${rows}
     <div class="ex-tools">
       <button class="btn" data-action="toggle-notes">📝 Notas${note ? ' •' : ''}</button>
       ${hasPlates ? `<button class="btn" data-action="plates" data-name="${esc(slot.name)}">Discos</button>` : ''}
       <button class="btn" data-action="swap-ex" data-dow="${ui.dow}" data-id="${slot.id}">🔄 Trocar exercício</button>
-      ${slot.drop ? `<button class="btn btn-ghost" data-action="no-drop" data-name="${esc(slot.name)}">↘✕ Sem dropset aqui</button>` : ''}
+      ${slot.drop || entry.drops ? `<button class="btn btn-ghost" data-action="no-drop" data-name="${esc(slot.name)}">↘✕ Sem dropset aqui</button>` : ''}
       <button class="btn btn-ghost" data-action="pain-ex" data-name="${esc(slot.name)}">🤕 Dói-me</button>
       <button class="btn btn-ghost" data-action="exclude-ex" data-name="${esc(slot.name)}">🚫 Não tenho isto no ginásio</button>
     </div>
@@ -2953,6 +3017,15 @@ function exerciseCard(slot, entry, rampDraft = null) {
   </article>`;
 }
 
+// Dropset do plano que hoje não fica neste exercício: porquê e para onde foi
+function dropAwayNote(slot, { draft, slots }) {
+  const to = (draft.entries || []).find((e) => e.dropFrom === slot.name);
+  const why = !hasWeightHistory(slot.name) ? 'é a 1.ª vez neste exercício (ainda não há pesos teus para calcular os drops)'
+    : !dropIsLast(slots, slot) ? 'vem a seguir outro exercício do mesmo músculo'
+    : !dropPossible(slot.name) ? `com −25% ficava abaixo do peso mínimo (${fmtKg(minWeight(slot.name))} kg)`
+    : 'hoje não dá aqui';
+  return `<div class="drop-note">Dropset hoje não fica aqui: ${why}. ${to ? `Passou para <b>${esc(to.exercise)}</b>.` : 'Faz a última série normal.'}</div>`;
+}
 // Pesos sugeridos dos drops: a partir do peso da última série (escrito,
 // ou o sugerido) e do 1.º drop para o 2.º.
 function dropSuggestions(slot, entry, last) {
