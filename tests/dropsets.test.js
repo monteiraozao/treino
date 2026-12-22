@@ -102,9 +102,11 @@ const check = (cond, msg) => { console.log(`${cond ? '✓' : '✗'} ${msg}`); if
     const q = await page.evaluate(() => {
       const S = (name, role, sets, drop) => ({ id: uid(), name, role, sets, repMin: 8, repMax: 12, ...(drop ? { drop: true } : {}) });
       const iso = todayIso(), out = {};
-      const drops = (dr) => dr.entries.filter((e) => e.drops).map((e) => e.exercise);
+      const drops = (dr) => dr.entries.filter((e) => e.drops && !LIB[e.exercise].groups.includes('calves')).map((e) => e.exercise);
       const card = (n) => [...document.querySelectorAll('#view-treino article.ex')].find((a) => a.querySelector('h3') && a.querySelector('h3').textContent === n);
-      const names = (p, d) => p.days[d].filter((s) => s.drop).map((s) => s.name).join();
+      const calf = (n) => LIB[n].groups.includes('calves');
+      const names = (p, d) => p.days[d].filter((s) => s.drop && !calf(s.name)).map((s) => s.name).join();
+      const calfOk = (p, d) => p.days[d].every((s) => !calf(s.name) || !!s.drop === (LIB[s.name].equip !== 'Smith'));
       db.machine = {}; db.minW = {}; db.noDrop = []; db.exercises = {}; db.drafts = {}; db.overrides = {};
 
       // Plano em curso (regras 15) com os dropsets nos sítios antigos: só mudam os dropsets
@@ -116,7 +118,7 @@ const check = (cond, msg) => { console.log(`${cond ? '✓' : '✗'} ${msg}`); if
       plan.days[5].find((s) => /Leg Curl/.test(s.name)).drop = true;
       plan.rules = 15; save();
       const p2 = getPlan(idx);
-      out.mig = { rules: p2.rules, same: shape(p2) === before, tue: names(p2, 2), fri: names(p2, 5),
+      out.mig = { rules: p2.rules, same: shape(p2) === before, tue: names(p2, 2), fri: names(p2, 5), calf: calfOk(p2, 2) && calfOk(p2, 5),
         lastCurl: p2.days[2].filter((s) => /Leg Curl/.test(s.name)).pop().name };
 
       // Pergunta no cartão: sem resposta não há dropset; «de pino» mostra-o; «de discos» nunca
@@ -126,7 +128,12 @@ const check = (cond, msg) => { console.log(`${cond ? '✓' : '✗'} ${msg}`); if
       db.drafts = {};
       const tueIso = '2026-12-22';
       out.unknown = drops(getDraft(tueIso, 2));
-      out.calves = LIBRARY.filter((e) => e.groups.includes('calves')).some((e) => canDropset(e.name, 'volume'));
+      out.calves = LIBRARY.filter((e) => e.groups.includes('calves') && canDropset(e.name, 'volume')).map((e) => e.name);
+      // Regras 16 → 17: um plano só com o dropset do leg curl/leg extension ganha o dos gémeos
+      const c = 'Lever Seated Calf Raise', leg = (n) => [S('Lever Lying Leg Curl', 'forca', 4), S('Lever Seated Leg Curl', 'hiper', 3, true), S(n, 'volume', 3), S('45° Hyperextension', 'volume', 2)];
+      const two = (n) => { const p = { days: { 2: leg(n) } }; addCalfDrop(p, 2); fixDrops(p, null, [2]); return p.days[2].filter((s) => s.drop).map((s) => s.name).join(); };
+      out.two = two(c); out.smith = two('Smith Calf Raise');
+      db.machine = { [c]: 'discos' }; out.calfKg = dropWeight(c, 40); out.twoDisc = two(c); db.machine = {};
       const el = document.createElement('div');
       const cardHtml = () => { const dr = getDraft(tueIso, 2), i = p2.days[2].findIndex((s) => s.name === curl); el.innerHTML = exerciseCard(p2.days[2][i], dr.entries[i], null, { draft: dr, slots: p2.days[2] }); return el; };
       out.ask = cardHtml().querySelectorAll('[data-action="machine"]').length;
@@ -147,27 +154,28 @@ const check = (cond, msg) => { console.log(`${cond ? '✓' : '✗'} ${msg}`); if
       out.hyper = hy.indexOf('45° Hyperextension') > hy.indexOf(curl) && dropIsLast(p2.days[2], p2.days[2][hy.indexOf(curl)]);
       db.overrides = {}; db.drafts = {};
 
-      // 200 planos em que metade das máquinas são de discos: dropset sempre no leg curl e na leg extension, nunca nos gémeos
+      // 200 planos em que metade das máquinas são de discos: dropset sempre no leg curl e na leg extension, e o 2.º nos gémeos
       const M = LIBRARY.filter((e) => e.equip === 'Máquina').map((e) => e.name);
-      const bad = []; let tue = 0, fri = 0, disc = 0; const N = 200;
+      const bad = []; let tue = 0, fri = 0, disc = 0, calves = 0; const N = 200;
       for (let k = 0; k < N; k++) {
         db.machine = Object.fromEntries(M.map((n) => [n, Math.random() < 0.5 ? 'discos' : 'pino']));
         const p = generatePlan(1 + (k % 3));
         if (!planIsValid(p)) bad.push('plano inválido');
         for (const d of [1, 2, 3, 4, 5]) for (const s of p.days[d].filter((x) => x.drop)) {
           if (db.machine[s.name] === 'discos') disc++;
-          if (LIB[s.name].muscles.includes('calves')) bad.push(`${s.name} (gémeos)`);
+          if (calf(s.name)) { calves++; if (![2, 5].includes(d)) bad.push(`${DIAS[d]}: ${s.name}`); continue; }
           if (d === 2) { tue++; if (!/Leg Curl/.test(s.name)) bad.push(`terça: ${s.name}`); }
           if (d === 5) { fri++; if (!/Leg Extension/.test(s.name)) bad.push(`sexta: ${s.name}`); }
         }
+        for (const d of [2, 5]) if (!calfOk(p, d)) bad.push(`${DIAS[d]}: gémeos errados`);
         if (!names(p, 2)) bad.push('terça sem dropset');
         if (!names(p, 5)) bad.push('sexta sem dropset');
       }
-      out.gen = { bad: [...new Set(bad)].slice(0, 5), nbad: bad.length, tue, fri, disc, N };
+      out.gen = { bad: [...new Set(bad)].slice(0, 5), nbad: bad.length, tue, fri, disc, calves, N };
       db.machine = {}; save();
       return out;
     });
-    check(q.mig.rules === 16 && q.mig.same, 'Plano em curso: mesmos exercícios, ordem e séries, só mudam os dropsets');
+    check(q.mig.rules === 17 && q.mig.same, 'Plano em curso: mesmos exercícios, ordem e séries, só mudam os dropsets');
     check(q.mig.tue === q.mig.lastCurl, `Terça: dropset no último leg curl (${q.mig.tue})`);
     check(/Leg Extension/.test(q.mig.fri), `Sexta: dropset na leg extension (${q.mig.fri})`);
     check(q.ask === 2 && q.unknown.join() === q.mig.lastCurl, 'Máquina sem resposta: o cartão pergunta e o dropset já aparece');
@@ -178,8 +186,11 @@ const check = (cond, msg) => { console.log(`${cond ? '✓' : '✗'} ${msg}`); if
     check(JSON.stringify(q.plates) === '[80,40,30,15,7.5,null]' && q.pinKg === 45, `Discos inteiros: 100, 60, 40, 20, 10, 2,5 kg → ${JSON.stringify(q.plates)}; 60 kg de pino → ${q.pinKg}`);
     check(q.hyper, 'A 45° hyperextension a seguir ao leg curl não bloqueia o dropset');
     check(q.back === q.mig.lastCurl, 'Mudar outra vez para «de pino»: o dropset continua');
-    check(!q.calves, 'Gémeos: nunca dropset');
-    check(!q.gen.nbad && q.gen.tue === q.gen.N && q.gen.fri === q.gen.N && q.gen.disc > 0, `${q.gen.N} planos com metade das máquinas de discos: terça ${q.gen.tue}, sexta ${q.gen.fri} dropsets (${q.gen.disc} em máquinas de discos) ${q.gen.bad.join('; ')}`);
+    check(q.mig.calf, 'Plano em curso: gémeos com dropset na terça e na sexta (menos no Smith)');
+    check(q.calves.length === 3 && !q.calves.includes('Smith Calf Raise'), `Gémeos que podem ter dropset: ${q.calves.join(', ')}`);
+    check(q.two === 'Lever Seated Leg Curl,Lever Seated Calf Raise' && q.twoDisc === q.two && q.smith === 'Lever Seated Leg Curl', `Terça: ${q.two} (também com a máquina de discos); com gémeos no Smith só o leg curl`);
+    check(q.calfKg === 30, `Gémeos em máquina de discos: 40 → ${q.calfKg} kg (tira 5 kg de cada lado)`);
+    check(!q.gen.nbad && q.gen.tue === q.gen.N && q.gen.fri === q.gen.N && q.gen.disc > 0, `${q.gen.N} planos com metade das máquinas de discos: terça ${q.gen.tue}, sexta ${q.gen.fri}, gémeos ${q.gen.calves} dropsets (${q.gen.disc} em máquinas de discos) ${q.gen.bad.join('; ')}`);
     check(!errors.length, `Sem erros na página ${errors.join(' | ')}`);
   } catch (e) {
     ok = false; console.error(e);

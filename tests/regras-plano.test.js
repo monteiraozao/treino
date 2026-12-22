@@ -204,17 +204,18 @@ function checkPlans(n) {
       const VAR = /hammer|reverse.*curl|kickback|concentration|zottman|reverse-grip|single-|one-arm|one-leg/i;
       const drops = day.filter((s) => s.drop);
       if (!drops.length || drops.length > 2) bad(`${drops.length} dropsets`);
-      // Pernas: terça só no último leg curl, sexta só na leg extension; gémeos nunca
+      // Pernas: terça no último leg curl, sexta na leg extension; 2.º dropset nos gémeos (menos no Smith)
       const LEG = { 2: /leg curl/i, 5: /leg extension/i }[dow];
       if (LEG) {
         const lastLeg = day.filter((s) => LEG.test(s.name)).pop();
-        if (drops.length !== 1 || drops[0] !== lastLeg) bad(`dropset de pernas em ${drops.map((s) => s.name).join(', ')} e não em ${lastLeg && lastLeg.name}`);
+        const calf = day.find((s) => E(s).muscles.includes('calves') && E(s).equip !== 'Smith');
+        if (calf && !calf.drop) bad(`gémeos sem dropset (${calf.name})`);
+        if (drops.length !== (calf ? 2 : 1) || !drops.includes(lastLeg)) bad(`dropset de pernas em ${drops.map((s) => s.name).join(', ')} e não em ${lastLeg && lastLeg.name}`);
       }
-      if (drops.some((s) => E(s).muscles.includes('calves'))) bad('dropset nos gémeos');
       for (const s of drops) {
         const e = E(s);
         if (VAR.test(s.name) && s.name !== 'Single-Leg Leg Extension') bad(`dropset numa variante (${s.name})`);
-        if (!MAIN.includes(e.muscles[0])) bad(`dropset fora do músculo principal (${s.name})`);
+        if (!MAIN.includes(e.muscles[0]) && !(LEG && e.muscles[0] === 'calves')) bad(`dropset fora do músculo principal (${s.name})`);
         if (e.type === 'Composto' && s.role === 'forca' && !/pulldown/i.test(s.name) && !/High Row/.test(s.name)) bad(`dropset em composto pesado (${s.name})`);
         dropStats[dow][s.name] = (dropStats[dow][s.name] || 0) + 1;
         if (e.equip !== 'Halteres') dropMachine++;
@@ -420,7 +421,7 @@ function checkPlans(n) {
         noShoulder: !p.days[3].some((s) => LIB[s.name].groups.includes('shoulder_press')), hist: db.sessions.length === nSes && !!lastPerformance('Smith Incline Bench Press'),
         w: db.exercises['Smith Incline Bench Press'].next };
     });
-    const fxOk = fx.rules === 16 && fx.valid && fx.noShoulder && fx.hist && fx.w === 52.5;
+    const fxOk = fx.rules === 17 && fx.valid && fx.noShoulder && fx.hist && fx.w === 52.5;
     console.log(`\nPlano em curso refeito (regras v${fx.rules}): quarta → ${fx.wed.join(' | ')}`);
     console.log(`  sem press de ombros: ${fx.noShoulder ? 'sim' : 'NÃO'} · plano válido: ${fx.valid ? 'sim' : 'NÃO'} · histórico e pesos iguais: ${fx.hist && fx.w === 52.5 ? 'sim' : 'NÃO'}`);
     if (!fxOk) { ok = false; console.log('  ✗', JSON.stringify(fx)); }
