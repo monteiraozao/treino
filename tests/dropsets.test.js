@@ -135,41 +135,51 @@ const check = (cond, msg) => { console.log(`${cond ? '✓' : '✗'} ${msg}`); if
       cardHtml(); out.askAfter = el.querySelectorAll('[data-action="machine"]').length; out.select = (el.querySelector('[data-machine]') || {}).value;
       setMachine(curl, 'discos');
       out.discos = drops(getDraft(tueIso, 2)); out.discosPlan = names(getPlan(idx), 2);
+      cardHtml(); out.tip = /discos mais pequenos por fora/.test(el.textContent);
+      out.labels = [...el.querySelectorAll('[data-drop-label]')].map((x) => x.textContent);
+      out.kg = [...el.querySelectorAll('.set.drop [data-field="w"]')].map((x) => x.placeholder);
+      out.plates = [100, 60, 40, 20, 10, 2.5].map((w) => dropWeight(curl, w));
       out.stored = JSON.parse(localStorage.getItem(STORAGE_KEY)).machine[curl];
-      setMachine(curl, 'pino'); out.back = names(getPlan(idx), 2);
+      setMachine(curl, 'pino'); out.back = names(getPlan(idx), 2); out.pinKg = dropWeight(curl, 60);
+      cardHtml(); out.tipPino = /discos mais pequenos por fora/.test(el.textContent);
+      // 45° hyperextension a seguir ao leg curl: não bloqueia o dropset
+      const hy = p2.days[2].map((s) => s.name);
+      out.hyper = hy.indexOf('45° Hyperextension') > hy.indexOf(curl) && dropIsLast(p2.days[2], p2.days[2][hy.indexOf(curl)]);
       db.overrides = {}; db.drafts = {};
 
-      // 200 planos em que metade das máquinas são de discos: nunca dropset nelas nem nos gémeos
+      // 200 planos em que metade das máquinas são de discos: dropset sempre no leg curl e na leg extension, nunca nos gémeos
       const M = LIBRARY.filter((e) => e.equip === 'Máquina').map((e) => e.name);
-      const bad = []; let tue = 0, fri = 0; const N = 200;
+      const bad = []; let tue = 0, fri = 0, disc = 0; const N = 200;
       for (let k = 0; k < N; k++) {
         db.machine = Object.fromEntries(M.map((n) => [n, Math.random() < 0.5 ? 'discos' : 'pino']));
         const p = generatePlan(1 + (k % 3));
         if (!planIsValid(p)) bad.push('plano inválido');
         for (const d of [1, 2, 3, 4, 5]) for (const s of p.days[d].filter((x) => x.drop)) {
-          if (db.machine[s.name] === 'discos') bad.push(`${s.name} (discos)`);
+          if (db.machine[s.name] === 'discos') disc++;
           if (LIB[s.name].muscles.includes('calves')) bad.push(`${s.name} (gémeos)`);
           if (d === 2) { tue++; if (!/Leg Curl/.test(s.name)) bad.push(`terça: ${s.name}`); }
           if (d === 5) { fri++; if (!/Leg Extension/.test(s.name)) bad.push(`sexta: ${s.name}`); }
         }
-        // Há leg curl / leg extension de pino → tem de haver dropset nesse dia
-        const pin = (re) => M.some((n) => re.test(n) && db.machine[n] === 'pino');
-        if (pin(/Leg Curl/) && !names(p, 2)) bad.push('terça sem dropset');
-        if (pin(/Leg Extension/) && !names(p, 5)) bad.push('sexta sem dropset');
+        if (!names(p, 2)) bad.push('terça sem dropset');
+        if (!names(p, 5)) bad.push('sexta sem dropset');
       }
-      out.gen = { bad: [...new Set(bad)].slice(0, 5), nbad: bad.length, tue, fri, N };
+      out.gen = { bad: [...new Set(bad)].slice(0, 5), nbad: bad.length, tue, fri, disc, N };
       db.machine = {}; save();
       return out;
     });
     check(q.mig.rules === 16 && q.mig.same, 'Plano em curso: mesmos exercícios, ordem e séries, só mudam os dropsets');
     check(q.mig.tue === q.mig.lastCurl, `Terça: dropset no último leg curl (${q.mig.tue})`);
     check(/Leg Extension/.test(q.mig.fri), `Sexta: dropset na leg extension (${q.mig.fri})`);
-    check(q.ask === 2 && !q.unknown.length, 'Máquina sem resposta: o cartão pergunta e ainda não há dropset');
+    check(q.ask === 2 && q.unknown.join() === q.mig.lastCurl, 'Máquina sem resposta: o cartão pergunta e o dropset já aparece');
     check(q.pino.join() === q.mig.lastCurl && q.askAfter === 0 && q.select === 'pino', '«De pino»: aparece o dropset, não volta a perguntar e dá para mudar no cartão');
-    check(!q.discos.length && !q.discosPlan && q.stored === 'discos', '«De discos»: fica guardado e o dropset sai');
-    check(q.back === q.mig.lastCurl, 'Mudar outra vez para «de pino»: o dropset volta');
+    check(q.discos.join() === q.mig.lastCurl && q.discosPlan === q.mig.lastCurl && q.stored === 'discos', '«De discos»: fica guardado e o dropset mantém-se');
+    check(q.tip && !q.tipPino, 'Dica dos discos mais pequenos por fora só nas máquinas de discos');
+    check(q.kg.join() === '30,20' && /tira 5 kg de cada lado/.test(q.labels[0]) && /tira 5 kg de cada lado/.test(q.labels[1]), `40 kg em discos: ${q.kg.join(' → ')} kg (${q.labels.join(' | ')})`);
+    check(JSON.stringify(q.plates) === '[80,40,30,15,7.5,null]' && q.pinKg === 45, `Discos inteiros: 100, 60, 40, 20, 10, 2,5 kg → ${JSON.stringify(q.plates)}; 60 kg de pino → ${q.pinKg}`);
+    check(q.hyper, 'A 45° hyperextension a seguir ao leg curl não bloqueia o dropset');
+    check(q.back === q.mig.lastCurl, 'Mudar outra vez para «de pino»: o dropset continua');
     check(!q.calves, 'Gémeos: nunca dropset');
-    check(!q.gen.nbad, `${q.gen.N} planos com metade das máquinas de discos: terça ${q.gen.tue}, sexta ${q.gen.fri} dropsets ${q.gen.bad.join('; ')}`);
+    check(!q.gen.nbad && q.gen.tue === q.gen.N && q.gen.fri === q.gen.N && q.gen.disc > 0, `${q.gen.N} planos com metade das máquinas de discos: terça ${q.gen.tue}, sexta ${q.gen.fri} dropsets (${q.gen.disc} em máquinas de discos) ${q.gen.bad.join('; ')}`);
     check(!errors.length, `Sem erros na página ${errors.join(' | ')}`);
   } catch (e) {
     ok = false; console.error(e);

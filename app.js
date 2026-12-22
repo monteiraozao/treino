@@ -950,7 +950,7 @@ function generatePlan(idx, avoid = [], keep = {}, base = null) {
     addDropsets(plan, db.plans[idx - 1], redo, true); // antes dos alongamentos: pode trocar um exercício
     // Dropset no músculo principal do dia e no último exercício desse músculo: se num dia não
     // couber, sorteia de novo; só no fim aceita o dropset noutro músculo (ou a terça/sexta sem
-    // dropset, ex. quando a máquina é de discos).
+    // dropset, ex. com «Sem dropset aqui»).
     const legDropOk = (d) => !DROP_LEG[d] || LIBRARY.some((e) => usable(e) && dropDayOk(e.name, d) && canDropset(e.name, 'hiper'));
     if (attempt < 150 && redo.some((d) => legDropOk(d) && !plan.days[d].some((s) => s.drop && dropMain(s, d)))) continue;
     addRoutines(plan, db.plans[idx - 1], redo);
@@ -1028,7 +1028,7 @@ function addRoutines(plan, prev, dows = [1, 2, 3, 4, 5]) {
 // e, opcional, mais -25%. Sem descanso entre os drops.
 //   Só máquinas, polias e halteres (isolamento). Nunca barra/Smith, nunca
 //   peso corporal, nunca exercícios de força, nem abdominais/oblíquos, nem gémeos,
-//   nem máquinas de discos. Terça: só no último leg curl. Sexta: só na leg extension.
+//   mas pode ser em máquinas de pino ou de discos. Terça: só no último leg curl. Sexta: só na leg extension.
 //   Escolhidos com o plano, por isso rodam de 4 em 4 semanas.
 // ---------------------------------------------------------------------
 const DROP_EQUIP = ['Máquina', 'Polia', 'Halteres'];
@@ -1038,11 +1038,13 @@ const DROP_PCT = 0.25;
 const DROP_VARIANT = /single-|one-arm|one-leg|unilateral/i;
 // (a leg extension a uma perna pode: à sexta o dropset é sempre na leg extension)
 const isDropVariant = (ex) => isPartialArm(ex) || (ex.groups || []).includes('biceps2') || (DROP_VARIANT.test(ex.name) && !(ex.groups || []).includes('quad_iso'));
-// Máquinas (2026-12-21, pedido do Monteiro): só as de pilha com pino levam dropset; nas de
-// discos não dá para trocar os discos a meio. A app pergunta uma vez por exercício e guarda
-// em db.machine; enquanto não há resposta, o treino não mostra o dropset nesse exercício.
+// Máquinas de pino ou de discos (2026-12-22, pedido do Monteiro): as duas levam dropset. O tipo
+// só serve para os pesos dos drops (nas de discos tira-se um disco inteiro de cada lado) e para
+// a dica dos discos pequenos por fora. A app pergunta uma vez por exercício e guarda em
+// db.machine; sem resposta calcula como máquina de pino.
 const isMachine = (name) => (LIB[name] || {}).equip === 'Máquina';
 const machineType = (name) => (db.machine || {})[name] || null;
+const isPlateMachine = (name) => isMachine(name) && machineType(name) === 'discos';
 const machineUnknown = (name) => isMachine(name) && !machineType(name);
 // Dias de pernas: o dropset é só no leg curl (terça) e só na leg extension (sexta)
 const DROP_LEG = { 2: 'legcurl', 5: 'quad_iso' };
@@ -1052,7 +1054,6 @@ const DROP_MAIN = { 1: ['chest', 'lats', 'upperback', 'biceps', 'triceps'], 2: [
 function canDropset(name, role, allowCore = false) {
   const ex = LIB[name];
   if (!ex || !DROP_EQUIP.includes(ex.equip)) return false; // nunca barra/Smith nem peso corporal
-  if (machineType(name) === 'discos' && isMachine(name)) return false; // trocar discos a meio não dá
   if (ex.muscles.includes('calves')) return false;    // gémeos: nunca
   if (isDropVariant(ex)) return false;
   // Força: só isolamentos em máquina/polia (leg curl pesado) e puxadas na polia (lat pulldown);
@@ -1203,8 +1204,8 @@ function addDropsets(plan, prev, dows = [1, 2, 3, 4, 5], swap = false) {
   }
   plan.dropsets = true;
 }
-// Só ao gerar um plano novo: se o exercício do dropset de terça/sexta não o aceita (ex. leg
-// curl em máquina de discos) ou é a uma perna, e o outro dia de pernas tem um do mesmo tipo
+// Só ao gerar um plano novo: se o exercício do dropset de terça/sexta não o aceita (ex.
+// «Sem dropset aqui») ou é a uma perna, e o outro dia de pernas tem um do mesmo tipo
 // melhor, troca os dois de dia. Mesmos exercícios na semana, mesmas séries.
 function swapLegDrops(plan, dows) {
   if (!dows.includes(2) || !dows.includes(5)) return;
@@ -1281,9 +1282,20 @@ function dropStep(name, w) {
   if (eq === 'Halteres') return w <= 10 ? 1 : 2;
   return 2.5; // máquinas e polias
 }
+// Máquinas de discos: que disco tirar de cada lado (um só, inteiro) para ficar o mais perto
+// possível de −25%. Em empate, o maior. null = não há disco que se possa tirar.
+const DROP_PLATES = [20, 10, 5, 2.5, 1.25];
+function dropPlate(prevW) {
+  const target = (prevW * DROP_PCT) / 2;
+  return DROP_PLATES.filter((p) => 2 * p < prevW).sort((a, b) => Math.abs(a - target) - Math.abs(b - target) || b - a)[0] || null;
+}
 // Peso do drop a partir do peso anterior: -25%, arredondado, sempre mais leve
 function dropWeight(name, prevW) {
   if (!prevW || prevW <= 0) return null;
+  if (isPlateMachine(name)) {
+    const p = dropPlate(prevW), left = p ? Math.round((prevW - 2 * p) * 100) / 100 : 0;
+    return left > 0 && left >= minWeight(name) - 1e-9 ? left : null;
+  }
   const step = dropStep(name, prevW * (1 - DROP_PCT));
   let w = Math.round((prevW * (1 - DROP_PCT)) / step) * step;
   if (w >= prevW) w = prevW - step;
@@ -1499,7 +1511,7 @@ function migrateRules14(idx) {
   save();
 }
 // Regras 15 → 16 (2026-12-21): o dropset de terça vai para o último leg curl, o de sexta para
-// a leg extension, e nunca nos gémeos nem em máquinas de discos. Os exercícios, a ordem e as
+// a leg extension, e nunca nos gémeos. Os exercícios, a ordem e as
 // séries ficam iguais: só muda onde está o dropset. Um treino já começado também se mantém.
 function migrateRules15(idx) {
   fixDrops(db.plans[idx], db.plans[idx - 1]);
@@ -2174,7 +2186,7 @@ function getDraft(iso, dow) {
   const wOf = (slot) => { const e = entryOf(slot); if (!e) return undefined; const ws = e.sets.map((x) => num(x.w)).filter((w) => w > 0); return ws.length ? ws[ws.length - 1] : undefined; };
   const dt = dropsToday(slots, dow, wOf);
   draft.entries = slots.map((slot, i) => {
-    const dropToday = dt.ids.has(slot.id) && !machineUnknown(slot.name); // 1.º pergunta se é de pino ou de discos
+    const dropToday = dt.ids.has(slot.id);
     const dropFrom = dt.moved[slot.id];
     const nSets = mod.minusSet ? Math.max(1, slot.sets - 1) : slot.sets;
     const ex = draft.entries.find((e) => e.slotId === slot.id && e.exercise === slot.name);
@@ -3049,7 +3061,7 @@ function exerciseCard(slot, entry, rampDraft = null, day = null) {
     ${isBodyweight(slot.name) && num(entry.sets[0].w) > 0 ? `<div class="hint hint-ctx">Peso = peso extra das caneleiras (${fmtKg(num(entry.sets[0].w))} kg).</div>` : ''}
     ${st.slow && isBodyweight(slot.name) ? '<div class="hint hint-up">Sem mais peso para pôr: descida em 4 s ou pausa de 1–2 s em cima em todas as reps.</div>' : ''}
     ${machineUnknown(slot.name) ? machineAsk(slot) : ''}
-    ${slot.drop && !entry.drops && day && !(machineUnknown(slot.name) && hasWeightHistory(slot.name)) ? dropAwayNote(slot, day) : ''}
+    ${slot.drop && !entry.drops && day ? dropAwayNote(slot, day) : ''}
     ${entry.dropFrom ? `<div class="drop-note">Dropset de hoje <b>passou para aqui</b> (em vez de ${esc(entry.dropFrom)}).</div>` : ''}
     ${rampDraft ? rampBlock(slot, entry, rampDraft) : ''}
     ${rows}
@@ -3067,7 +3079,7 @@ function exerciseCard(slot, entry, rampDraft = null, day = null) {
     ${machineType(slot.name) && isMachine(slot.name) ? `<label class="minw small muted">Tipo de máquina
       <select data-machine="${esc(slot.name)}">
         <option value="pino" ${machineType(slot.name) === 'pino' ? 'selected' : ''}>de pino (pilha)</option>
-        <option value="discos" ${machineType(slot.name) === 'discos' ? 'selected' : ''}>de discos (sem dropset)</option>
+        <option value="discos" ${machineType(slot.name) === 'discos' ? 'selected' : ''}>de discos</option>
       </select></label>` : ''}
   </article>`;
 }
@@ -3075,15 +3087,14 @@ function exerciseCard(slot, entry, rampDraft = null, day = null) {
 // Pergunta feita uma vez por exercício em máquina (depois muda-se no fundo do cartão)
 function machineAsk(slot) {
   const n = esc(slot.name);
-  return `<div class="hint hint-ctx machine-ask">Esta máquina é <b>de pino</b> (pilha de pesos) ou <b>de discos</b>?${slot.drop ? ' Só leva dropset se for de pino.' : ''}
+  return `<div class="hint hint-ctx machine-ask">Esta máquina é <b>de pino</b> (pilha de pesos) ou <b>de discos</b>?${slot.drop ? ' Serve para calcular os pesos do dropset.' : ''}
       <div class="row" style="margin-top:8px"><button class="btn btn-sm btn-soft" data-action="machine" data-v="pino" data-name="${n}">De pino</button>
       <button class="btn btn-sm btn-soft" data-action="machine" data-v="discos" data-name="${n}">De discos</button></div></div>`;
 }
 // Dropset do plano que hoje não fica neste exercício: porquê e para onde foi
 function dropAwayNote(slot, { draft, slots }) {
   const to = (draft.entries || []).find((e) => e.dropFrom === slot.name);
-  const why = machineType(slot.name) === 'discos' ? 'a máquina é de discos (trocar discos a meio não dá)'
-    : !hasWeightHistory(slot.name) ? 'é a 1.ª vez neste exercício (ainda não há pesos teus para calcular os drops)'
+  const why = !hasWeightHistory(slot.name) ? 'é a 1.ª vez neste exercício (ainda não há pesos teus para calcular os drops)'
     : !dropIsLast(slots, slot) ? 'vem a seguir outro exercício do mesmo músculo'
     : !dropPossible(slot.name) ? `com −25% ficava abaixo do peso mínimo (${fmtKg(minWeight(slot.name))} kg)`
     : 'hoje não dá aqui';
@@ -3099,6 +3110,14 @@ function dropSuggestions(slot, entry, last) {
   const d2 = dropWeight(slot.name, num(entry.drops[0].w) ?? d1);
   return [d1, d2];
 }
+// Texto por baixo de cada drop: −25% ou, em máquinas de discos, o disco a tirar de cada lado
+function dropLabels(slot, entry, last) {
+  const tail = [', até perto da falha', ''], pre = ['Drop 1 · ', 'Drop 2 · opcional, '];
+  const sug = dropSuggestions(slot, entry, last);
+  const ls = entry.sets[entry.sets.length - 1];
+  const from = [num(ls.w) ?? (last && last.sets[entry.sets.length - 1] ? last.sets[entry.sets.length - 1].w : null), num(entry.drops[0].w) ?? sug[0]];
+  return pre.map((t, k) => t + (isPlateMachine(slot.name) && sug[k] ? `tira ${fmtKg((from[k] - sug[k]) / 2)} kg de cada lado` : k ? 'mais −25%' : '−25%') + tail[k]);
+}
 function dropRows(slot, entry, last) {
   const sug = dropSuggestions(slot, entry, last);
   const ls = entry.sets[entry.sets.length - 1];
@@ -3106,7 +3125,7 @@ function dropRows(slot, entry, last) {
   if (base && sug[0] === null) {
     return `<div class="drop-note">Hoje <b>sem dropset</b>: ${fmtKg(base)} kg − 25% fica abaixo do peso mínimo do equipamento (${fmtKg(minWeight(slot.name))} kg). Faz a última série normal, perto da falha.</div>`;
   }
-  const labels = ['Drop 1 · −25%, até perto da falha', 'Drop 2 · opcional, mais −25%'];
+  const labels = dropLabels(slot, entry, last);
   const rows = entry.drops.map((d, k) => {
     const ld = last && last.drops && last.drops[k];
     return `<div class="set drop ${d.done ? 'done' : ''}" data-slot="${slot.id}" data-drop="${k}">
@@ -3114,16 +3133,17 @@ function dropRows(slot, entry, last) {
       <div class="inp"><input type="text" inputmode="decimal" data-field="w" value="${esc(d.w)}" placeholder="${sug[k] ? kgStr(sug[k]) : '0'}" aria-label="Peso drop ${k + 1}"><span>kg</span></div>
       <div class="inp"><input type="text" inputmode="numeric" data-field="r" value="${esc(d.r)}" placeholder="${ld ? ld.r : ''}" aria-label="Repetições drop ${k + 1}"><span>reps</span></div>
       <button class="check" data-action="toggle-drop" aria-label="Marcar drop ${k + 1} como feito">✓</button>
-      <div class="last">${labels[k]}${ld ? ` · última vez ${fmtKg(ld.w)} kg × ${ld.r}` : ''}</div>
+      <div class="last"><span data-drop-label>${labels[k]}</span>${ld ? ` · última vez ${fmtKg(ld.w)} kg × ${ld.r}` : ''}</div>
     </div>`;
   }).join('');
-  return `<div class="drop-note"><b>Dropset</b> na última série: logo a seguir, sem descanso entre os drops, só o tempo de mudar o peso.</div>${rows}`;
+  return `<div class="drop-note"><b>Dropset</b> na última série: logo a seguir, sem descanso entre os drops, só o tempo de mudar o peso.${isPlateMachine(slot.name) ? '<br>💡 Prepara os discos mais pequenos por fora para tirar rápido.' : ''}</div>${rows}`;
 }
 // Atualiza os pesos sugeridos dos drops quando mudas o peso
 function refreshDropHints(card, slot, entry) {
   if (!entry.drops || !card) return;
-  const sug = dropSuggestions(slot, entry, lastPerformance(slot.name));
-  sug.forEach((w, k) => { const inp = card.querySelector(`.set[data-drop="${k}"] [data-field="w"]`); if (inp) inp.placeholder = w ? kgStr(w) : '0'; });
+  const sug = dropSuggestions(slot, entry, lastPerformance(slot.name)), labels = dropLabels(slot, entry, lastPerformance(slot.name));
+  sug.forEach((w, k) => { const inp = card.querySelector(`.set[data-drop="${k}"] [data-field="w"]`); if (inp) inp.placeholder = w ? kgStr(w) : '0';
+    const lb = card.querySelector(`.set[data-drop="${k}"] [data-drop-label]`); if (lb) lb.textContent = labels[k]; });
 }
 
 // =====================================================================
@@ -3396,7 +3416,7 @@ function renderPlano() {
           <label class="field">Reps máx.<input type="number" inputmode="numeric" min="1" data-edit="repMax" data-dow="${d}" data-i="${i}" value="${slot.repMax}"></label>
         </div>
         ${(() => { const day = dropDayOk(slot.name, d), can = day && canDropset(slot.name, slot.role, true), last = dropIsLast(slots, slot);
-          return `<label class="checkline ${can && last ? '' : 'muted'}"><input type="checkbox" data-edit="drop" data-dow="${d}" data-i="${i}" ${slot.drop ? 'checked' : ''} ${can && last ? '' : 'disabled'}> Dropset na última série${!day ? (d === 2 ? ' (à terça só no leg curl)' : ' (à sexta só na leg extension)') : !can ? ' (só máquinas de pino, polias e halteres; não em força nem gémeos)' : !last ? ' (só no último exercício deste músculo no treino)' : ''}</label>`; })()}
+          return `<label class="checkline ${can && last ? '' : 'muted'}"><input type="checkbox" data-edit="drop" data-dow="${d}" data-i="${i}" ${slot.drop ? 'checked' : ''} ${can && last ? '' : 'disabled'}> Dropset na última série${!day ? (d === 2 ? ' (à terça só no leg curl)' : ' (à sexta só na leg extension)') : !can ? ' (só máquinas, polias e halteres; não em força nem gémeos)' : !last ? ' (só no último exercício deste músculo no treino)' : ''}</label>`; })()}
         <div class="row">
           <button class="btn btn-sm" data-action="move-ex" data-dir="-1" data-dow="${d}" data-i="${i}">↑</button>
           <button class="btn btn-sm" data-action="move-ex" data-dir="1" data-dow="${d}" data-i="${i}">↓</button>
@@ -3988,7 +4008,7 @@ main.addEventListener('click', (ev) => {
   if (a === 'machine') {
     setMachine(el.dataset.name, el.dataset.v);
     render();
-    toast(el.dataset.v === 'pino' ? 'Guardado: máquina de pino' : 'Guardado: máquina de discos, sem dropset');
+    toast(el.dataset.v === 'pino' ? 'Guardado: máquina de pino' : 'Guardado: máquina de discos');
     return;
   }
   if (a === 'no-drop') {
@@ -4135,7 +4155,7 @@ main.addEventListener('change', (ev) => {
   if (el.dataset.action === 'prog-exercise') { ui.progExercise = el.value; render(); return; }
   if (el.dataset.machine !== undefined) {
     setMachine(el.dataset.machine, el.value);
-    render(); toast(el.value === 'pino' ? 'Máquina de pino' : 'Máquina de discos: sem dropset');
+    render(); toast(el.value === 'pino' ? 'Máquina de pino' : 'Máquina de discos');
     return;
   }
   if (el.dataset.minw !== undefined) {

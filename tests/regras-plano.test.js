@@ -390,7 +390,7 @@ function checkPlans(n) {
       const dDay = [1, 2, 3, 4, 5].find((d) => plan.days[d].some((s) => s.drop));
       const dName = plan.days[dDay].find((s) => s.drop).name;
       const moved = disableDrop(dName);
-      const noDrop = { name: dName, moved: moved[0], off: !plan.days[dDay].find((s) => s.name === dName).drop, stillOne: plan.days[dDay].some((s) => s.drop) || !plan.days[dDay].some((s) => s.name !== dName && canDropset(s.name, s.role, true)), // ou não havia outro possível,
+      const noDrop = { name: dName, moved: moved[0], off: !plan.days[dDay].find((s) => s.name === dName).drop, stillOne: plan.days[dDay].some((s) => s.drop) || !dropEligible(plan.days[dDay], dDay, true).length, // ou não havia outro possível,
         never: Array.from({ length: 30 }, () => generatePlan(idx + 1)).every((p) => !Object.values(p.days).flat().some((s) => s.name === dName && s.drop)) };
       return { swap, noDrop, pain: { ok: r.ok, main, equip: LIB[main].equip, press: isPressComp(LIB[main]), load: jointLoad(LIB[main]), before: jointLoad(LIB[PAIN]), valid: planIsValid(plan),
         listed: (db.excludedWhy || {})[PAIN], barbellPress, counts } };
