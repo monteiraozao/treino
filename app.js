@@ -301,6 +301,7 @@ function freshDb() {
     homeDraft: {},   // treino em casa em curso: { 'AAAA-MM-DD': { dow, warm, items } }
     homeLog: [],     // treinos em casa feitos: [{ date, dow, items: [...] }]
     hsSplit: 1,      // pino com o nível 3 já dividido em 3a–3d (migrateHsSplit)
+    lsitSplit: 1,    // L-sit já com o nível «uma perna esticada, alternando» (migrateLsitSplit)
   };
 }
 
@@ -346,6 +347,25 @@ function migrateHsSplit(d) {
   for (const h of Object.values(d.homeDraft || {})) if (h && h.items && h.items.handstand) delete h.items.handstand;
   d.hsSplit = 1;
 }
+// L-sit: entrou o nível «Uma perna esticada, alternando» (índice 3) e o L-sit
+// completo passou do índice 3 para o 4. Quem já lá estava continua no L-sit completo.
+function migrateLsitSplit(d) {
+  const up = (o) => { if (o && o.level === 3) o.level = 4; };
+  if (d.cali && d.cali.lsit === 3) d.cali.lsit = 4;
+  ((d.caliLog || {}).lsit || []).forEach(up);
+  for (const s of d.sessions || []) (s.cali || []).filter((k) => k.key === 'lsit').forEach(up);
+  for (const dr of Object.values(d.drafts || {})) up(((dr || {}).cali || {}).lsit);
+  up((d.homeProg || {}).lsit);
+  for (const e of d.homeLog || []) { (e.items || []).filter((x) => x.key === 'lsit').forEach(up); up((e.before || {}).lsit); }
+  for (const h of Object.values(d.homeDraft || {})) up(((h || {}).items || {}).lsit);
+  d.lsitSplit = 1;
+}
+// Níveis de calistenia que mudaram de sítio (dados guardados ou cópias de segurança antigas)
+function migrateLevels(d) {
+  if (!d.hsSplit) migrateHsSplit(d);
+  if (!d.lsitSplit) migrateLsitSplit(d);
+  return d;
+}
 // Nome do nível para mostrar: '3a', '3b'… quando o nível tem label, senão o número
 const lvlNo = (levels, i) => (levels[i] && levels[i].label) || String(i + 1);
 const lvlTop = (levels) => lvlNo(levels, levels.length - 1);
@@ -355,7 +375,7 @@ function load() {
     const raw = localStorage.getItem(STORAGE_KEY);
     if (raw) {
       const parsed = JSON.parse(raw);
-      if (!parsed.hsSplit) migrateHsSplit(parsed);
+      migrateLevels(parsed);
       const d = withDefaults(parsed);
       // Formato antigo: os planos atuais/futuros são refeitos em getPlan (histórico mantém-se)
       if ((d.version || 2) < DATA_VERSION) { for (const p of Object.values(d.plans || {})) delete p.rules; d.version = DATA_VERSION; }
@@ -764,9 +784,10 @@ function exerciseVolume(name) {
 // CALISTENIA (CALI em extras.js): progressões por níveis feitas antes do
 // treino principal (ginásio) ou ao fim de semana em casa (pino).
 //   db.cali[key]    = nível atual (índice)
-//   db.caliLog[key] = [{ date, level, sets: [reps ou s], met }]
+//   db.caliLog[key] = [{ date, level, sets: [reps ou s], met, posture }]
 // Meta cumprida = todas as séries com reps/tempo ≥ meta. 2 sessões
-// seguidas com a meta cumprida → sugere o nível seguinte.
+// seguidas com a meta cumprida → sugere o nível seguinte. Nos níveis com
+// posture (L-sit) só sobe quem marcar «Mantive a postura».
 // ---------------------------------------------------------------------
 const CALI_BY = Object.fromEntries(CALI.map((c) => [c.key, c]));
 function caliOfDay(dow) { return CALI.filter((c) => c.gym && c.days.includes(dow)); }
@@ -796,9 +817,9 @@ function caliPrior(dow, name, setsOf = (c) => caliLvl(c.key).sets) {
   return caliOfDayAt(dow, 'start').reduce((t, c) => t + caliOverlap(c, ex) * setsOf(c), 0);
 }
 const caliMet = (lvl, vals) => vals.length >= lvl.sets && vals.every((v) => v >= lvl.target);
-function caliRecord(key, date, level, vals) {
+function caliRecord(key, date, level, vals, posture = false) {
   const log = ((db.caliLog ||= {})[key] ||= []).filter((x) => x.date !== date);
-  if (vals.length) log.push({ date, level, sets: vals, met: caliMet(caliLvl(key, level), vals) });
+  if (vals.length) log.push({ date, level, sets: vals, met: caliMet(caliLvl(key, level), vals), ...(posture ? { posture: true } : {}) });
   log.sort((a, b) => a.date.localeCompare(b.date));
   db.caliLog[key] = log;
 }
@@ -807,19 +828,35 @@ function caliStatus(key) {
   const c = CALI_BY[key], level = caliLevel(key), lvl = c.levels[level];
   const log = (db.caliLog || {})[key] || [];
   const last2 = log.slice(-2);
-  const ready = last2.length === 2 && last2.every((x) => x.level === level && x.met && !x.prev);
+  const met2 = last2.length === 2 && last2.every((x) => x.level === level && x.met && !x.prev);
+  const ready = met2 && (!lvl.posture || last2.every((x) => x.posture));
   const next = c.levels[level + 1] || null;
   const needs = next && next.needs ? CALI_BY[next.needs] : null;
   const blocked = needs && caliLevel(needs.key) < needs.levels.length - 1 ? needs : null;
-  return { c, level, lvl, next, ready, blocked, last: log[log.length - 1] || null };
+  // Tempo cumprido 2 vezes, mas sem a postura marcada nas duas: não sobe
+  const noPosture = met2 && !ready;
+  return { c, level, lvl, next, ready, noPosture, blocked, last: log[log.length - 1] || null };
 }
-function caliSetLevel(key, level) {
+// Postura marcada neste nível? Vale a sessão de hoje (st, com séries feitas) ou, sem ela, a última registada.
+const POSTURE_ERR = (lvl) => `Para subir, marca «Mantive a postura» (${lvl.posture}) numa sessão deste nível.`;
+function caliPostureOk(key, st = null) {
+  const level = caliLevel(key);
+  if (!caliLvl(key).posture) return true;
+  if (st && st.level === level && st.sets.some((x) => x.done)) return !!st.posture;
+  const log = ((db.caliLog || {})[key] || []).filter((x) => x.level === level);
+  return !!(log.length && log[log.length - 1].posture);
+}
+function caliSetLevel(key, level, st = null) {
   const c = CALI_BY[key];
   level = Math.max(0, Math.min(level, c.levels.length - 1));
   const nx = c.levels[level];
   if (nx.needs && level > caliLevel(key)) {
     const n = CALI_BY[nx.needs];
     if (caliLevel(n.key) < n.levels.length - 1) return `Primeiro, ${n.title.toLowerCase()} no último nível (${n.levels[n.levels.length - 1].name}).`;
+  }
+  if (level > caliLevel(key)) {
+    if (level > caliLevel(key) + 1 && c.levels[level - 1].posture) return 'Sobe um nível de cada vez.';
+    if (!caliPostureOk(key, st)) return POSTURE_ERR(caliLvl(key));
   }
   (db.cali ||= {})[key] = level;
   return null;
@@ -1896,6 +1933,7 @@ function offLongDays() {
 //   db.homeLog        = [{ id, date, dow, dayName, items: [{ key, level, target, sets, met, up }], before }]
 // Todas as séries ≥ meta → a meta sobe (pelo menos +1 rep / +5 s, ou até ao que fizeste);
 // já no máximo do nível → nível seguinte (variante mais difícil ou mais lenta).
+// L-sit: só passa ao nível seguinte com a postura marcada (posture).
 const homeKeys = (dow) => (HOME_DAYS[dow] || []).filter((k) => HOME_EX[k]);
 const homeStep = (lvl) => (lvl.unit === 's' ? 5 : 1);
 const homeUnit = (lvl) => (lvl.unit === 's' ? 's' : 'reps');
@@ -1914,12 +1952,13 @@ function homeProg(key) {
   db.homeProg[key] = p;
   return p;
 }
-function homeAdvance(key, vals) {
+function homeAdvance(key, vals, posture = false) {
   const ex = HOME_EX[key], p = homeProg(key), lvl = ex.levels[p.level];
   if (vals.length < lvl.sets || vals.some((v) => v < p.target)) return null;
   const best = Math.min(...vals);
   if (p.target >= lvl.max || best >= lvl.max + homeStep(lvl) * 2) {
     if (!ex.levels[p.level + 1]) return 'max';
+    if (lvl.posture && !posture) { p.target = lvl.max; return 'posture'; }
     p.level++; p.target = ex.levels[p.level].min;
     return 'level';
   }
@@ -1963,8 +2002,8 @@ function homeFinish(iso, dow) {
     const vals = homeVals(st); if (!vals.length) continue;
     const lvl = HOME_EX[k].levels[st.level];
     const met = vals.length >= lvl.sets && vals.every((v) => v >= st.target);
-    const up = st.level === homeProg(k).level ? homeAdvance(k, vals) : null;
-    items.push({ key: k, level: st.level, target: st.target, sets: vals, met, up });
+    const up = st.level === homeProg(k).level ? homeAdvance(k, vals, st.posture) : null;
+    items.push({ key: k, level: st.level, target: st.target, sets: vals, met, up, ...(st.posture ? { posture: true } : {}) });
   }
   if (!items.length) return null;
   const entry = { id: uid(), date: iso, dow, dayName: DAY_NAMES[dow], items, warm: (d.warm || []).filter(Boolean).length, before };
@@ -1977,9 +2016,18 @@ function homeFinish(iso, dow) {
 function homeUndo(iso) {
   const e = homeDone(iso); if (!e) return;
   for (const [k, v] of Object.entries(e.before || {})) { if (v) db.homeProg[k] = v; else delete db.homeProg[k]; }
-  (db.homeDraft ||= {})[iso] = { dow: e.dow, warm: [], items: Object.fromEntries(e.items.map((x) => [x.key, { level: x.level, target: x.target, sets: x.sets.map((v) => ({ v: String(v), done: true })) }])) };
+  (db.homeDraft ||= {})[iso] = { dow: e.dow, warm: [], items: Object.fromEntries(e.items.map((x) => [x.key, { level: x.level, target: x.target, sets: x.sets.map((v) => ({ v: String(v), done: true })), ...(x.posture ? { posture: true } : {}) }])) };
   db.homeLog = db.homeLog.filter((x) => x !== e);
   save();
+}
+// Postura marcada em casa neste nível: hoje (com séries feitas) ou, sem elas, na última vez
+function homePostureOk(key, iso) {
+  const p = homeProg(key), lvl = HOME_EX[key].levels[p.level];
+  if (!lvl.posture) return true;
+  const st = (((db.homeDraft || {})[iso] || {}).items || {})[key];
+  if (st && st.level === p.level && st.sets.some((x) => x.done)) return !!st.posture;
+  const last = homeLast(key);
+  return !!(last && last.level === p.level && last.posture);
 }
 // Última vez que fez este exercício em casa
 function homeLast(key, before = '9999') {
@@ -2071,7 +2119,7 @@ function badDayApply(s) {
 // «Afinal foi normal»: volta ao estado que esta sessão deu (se nada mudou entretanto)
 function badDayUndo(s) {
   for (const [name, p] of Object.entries(s.prog || {})) if (sameJson(db.exercises[name], p.b)) setExState(name, p.a);
-  for (const k of s.cali || []) caliRecord(k.key, s.date, k.level, k.sets);
+  for (const k of s.cali || []) caliRecord(k.key, s.date, k.level, k.sets, k.posture);
 }
 // reasons = chave(s) de BAD_REASONS (uma ou lista); vazio/null tira a etiqueta
 function setSessionBad(s, reasons) {
@@ -2279,8 +2327,8 @@ function finishWorkout(draft) {
       ...(warm.length ? { warm } : {}), ...(drops.length ? { drops } : {}) });
   });
   const cali = caliDone.filter((x) => x.vals.length).map(({ c, st, vals, lvl }) => {
-    caliRecord(c.key, draft.date, st.level, vals);
-    return { key: c.key, title: c.title, level: st.level, name: lvl.name, unit: lvl.unit, target: lvl.target, sets: vals, met: caliMet(lvl, vals) };
+    caliRecord(c.key, draft.date, st.level, vals, st.posture);
+    return { key: c.key, title: c.title, level: st.level, name: lvl.name, unit: lvl.unit, target: lvl.target, sets: vals, met: caliMet(lvl, vals), ...(st.posture ? { posture: true } : {}) };
   });
   if (!entries.length && !cali.length) return null;
 
@@ -2396,6 +2444,7 @@ function finishWorkout(draft) {
   for (const x of cali) {
     const stt = caliStatus(x.key);
     if (stt.ready && stt.next && !stt.blocked) changes.push(`↑ ${x.title}: meta cumprida 2 vezes seguidas, sobe para ${stt.next.name}`);
+    else if (stt.noPosture && stt.next) changes.push(`${x.title}: tempo cumprido 2 vezes seguidas, mas só sobe com a postura marcada nas duas (${stt.lvl.posture})`);
   }
   const session = {
     ...(draft.checkin ? { checkin: { ...draft.checkin, bad: badDay, adjusted } } : {}),
@@ -2586,7 +2635,7 @@ function homeCard(dow, iso) {
   for (const k of keys) { HOME_EX[k].muscles.forEach((m) => prim.add(m)); (HOME_EX[k].sec || []).forEach((m) => sec.add(m)); }
   prim.forEach((m) => sec.delete(m));
   if (done) {
-    const UP = { target: 'meta sobe', level: 'nível seguinte 🌸', max: 'último nível no máximo 🌸' };
+    const UP = { target: 'meta sobe', level: 'nível seguinte 🌸', max: 'último nível no máximo 🌸', posture: 'fica neste nível até marcares a postura' };
     const rows = done.items.map((it) => {
       const ex = HOME_EX[it.key], lvl = ex.levels[it.level], p = homeProg(it.key), nl = ex.levels[p.level];
       const next = `${esc(nl.name)} ${nl.sets} × ${p.target} ${homeUnit(nl)}`;
@@ -2612,6 +2661,11 @@ function homeCard(dow, iso) {
     <button class="btn btn-primary btn-block" data-action="home-finish" data-iso="${iso}">Terminar treino em casa</button>
     <p class="small muted" style="text-align:center">A rotina da noite é a mesma de sempre (separador Noite).</p>`;
 }
+// «Mantive a postura»: só aparece nos níveis que a pedem (L-sit)
+function postureRow(lvl, st, action, data) {
+  if (!lvl.posture) return '';
+  return `<button class="posture-row ${st.posture ? 'on' : ''}" data-action="${action}" ${data} aria-pressed="${!!st.posture}"><span class="box">✓</span><span><b>Mantive a postura</b> em todas as séries<br><span class="small muted">${esc(lvl.posture)}. Sem isto não sobes de nível.</span></span></button>`;
+}
 // Um exercício do treino em casa: nível, variante, meta de hoje, séries a registar
 function homeBlock(key, st, iso) {
   const ex = HOME_EX[key], lvl = ex.levels[st.level], n = ex.levels.length, unit = homeUnit(lvl), hold = lvl.unit === 's';
@@ -2627,7 +2681,7 @@ function homeBlock(key, st, iso) {
   const nxt = ex.levels[st.level + 1];
   const goal = st.target < lvl.max
     ? `Meta de hoje: ${lvl.sets} × ${st.target} ${unit}${lvl.side ? ' por lado' : ''}. Todas na meta → próxima vez ${Math.min(lvl.max, st.target + homeStep(lvl))}+.`
-    : nxt ? `Meta de hoje: ${lvl.sets} × ${st.target} ${unit}${lvl.side ? ' por lado' : ''} (máximo deste nível). Todas na meta → próxima vez: ${esc(nxt.name)}.`
+    : nxt ? `Meta de hoje: ${lvl.sets} × ${st.target} ${unit}${lvl.side ? ' por lado' : ''} (máximo deste nível). Todas na meta${lvl.posture ? ' e postura marcada' : ''} → próxima vez: ${esc(nxt.name)}.`
       : `Último nível: ${lvl.sets} × ${st.target} ${unit}${lvl.side ? ' por lado' : ''}. Continua a fazer as reps mais limpas e controladas.`;
   return `<div class="card cali home-ex" data-home-block="${key}">
     <div class="row cali-head"><span class="tag">${esc(ex.title)}</span><span class="small muted">nível ${lvlNo(ex.levels, st.level)}/${lvlTop(ex.levels)}</span><span class="spacer"></span>
@@ -2637,7 +2691,7 @@ function homeBlock(key, st, iso) {
     <p class="small" style="margin:0 0 4px">${esc(lvl.desc)}</p>
     <p class="small muted" style="margin:0 0 6px">${goal} ${esc(ex.where)}.</p>
     ${ex.wrists ? '<p class="small muted" style="margin:0 0 6px">Aquece bem os pulsos antes (1 min).</p>' : ''}
-    ${rows}${lastTxt}
+    ${rows}${nxt ? postureRow(lvl, st, 'home-posture', data) : ''}${lastTxt}
   </div>`;
 }
 // Botão «Dia mau» (no treino, no ecrã de treino concluído e no histórico).
@@ -2754,8 +2808,8 @@ function renderTreino() {
 }
 
 // =====================================================================
-// ROTINA DA NOITE (todos os dias, em casa, antes de dormir): ~18–20 min, sem limite.
-// Torácica e anca fixas; flexores da anca, posteriores e peito/postura
+// ROTINA DA NOITE (todos os dias, em casa, antes de dormir): ~20–23 min, sem limite.
+// Torácica e anca fixas; 2 de posteriores/compressão; flexores da anca e peito/postura
 // mudam de noite para noite (sorteio com "semente" = data, sem guardar).
 // =====================================================================
 const dateOfDow = (dow) => addDays(isoDate(mondayOf(new Date())), (dow + 6) % 7); // dia desta semana (Seg–Dom)
@@ -2773,7 +2827,7 @@ function pickNight(day, avoid = new Set(), gym = new Set()) {
   const out = NIGHT_PLAN.flatMap((cat) => {
     const list = NIGHT_ROUTINE.filter((x) => x.cat === cat);
     if (list.every((x) => x.fixed)) return list;
-    const [lo, hi] = cat === 'postura' ? NIGHT_POSTURE : [1, 1];
+    const [lo, hi] = cat === 'postura' ? NIGHT_POSTURE : cat === 'posteriores' ? NIGHT_HAMS : [1, 1];
     const got = order(list.filter((x) => !inGym(x))).slice(0, hi);
     // Zona toda feita no ginásio → outra zona em falta
     while (got.length < lo && extra.length) got.push(extra.shift());
@@ -2831,7 +2885,7 @@ function nightCard(iso) {
   const end = done === list.length ? ' · 🌸 rotina completa, bom descanso!' : done + skipped === list.length ? ' · rotina terminada, bom descanso!' : '';
   return `<div class="card routine-card night-card">
       <div class="row"><h2 style="margin:0">🌙 Rotina da noite</h2><span class="spacer"></span><span class="tag">~${nightMins(list)} min · em casa</span></div>
-      <p class="small muted" style="margin:4px 0 6px">Todos os dias, antes de dormir, separada do treino. Torácica e anca todas as noites; posteriores, flexores da anca, peito/ombros, dorsais e 3 de postura (costas e ombros) variam de dia para dia, sem nada que arredonde as costas${gym ? ', sem repetir o aquecimento nem os alongamentos do ginásio de hoje' : ''}. Movimentos calmos, alongamentos de 30–45 s, nada intenso.</p>
+      <p class="small muted" style="margin:4px 0 6px">Todos os dias, antes de dormir, separada do treino. Torácica, anca e 2 de posteriores/compressão (para o L-sit) todas as noites; flexores da anca, peito/ombros, dorsais e 3 de postura (costas e ombros) variam de dia para dia, sem nada que arredonde as costas${gym ? ', sem repetir o aquecimento nem os alongamentos do ginásio de hoje' : ''}. Movimentos calmos, alongamentos de 30–45 s, nada intenso.</p>
       <p class="small"><b>${done}/${list.length}</b> feitos${skipped ? ` · ${skipped} ${skipped === 1 ? 'saltado' : 'saltados'}` : ''}${end}</p>
       ${items}
     </div>`;
@@ -2905,12 +2959,13 @@ function caliBlock(key, st, ctx, iso) {
       ${hold ? `<button class="btn btn-sm play" data-action="cali-timer" ${data} data-j="${j}">▶ ${lvl.target} s</button>` : '<span></span>'}
       <button class="check" data-action="cali-tick" ${data} data-j="${j}" aria-label="Marcar série ${j + 1} como feita">✓</button>
     </div>`).join('');
-  const last = stt.last ? `<p class="small muted" style="margin:4px 0 0">Última vez (${fmtDate(stt.last.date)}${stt.last.prev ? `, ${esc(stt.last.prev)}` : stt.last.level !== stt.level ? `, nível ${lvlNo(c.levels, stt.last.level)}` : ''}): ${stt.last.sets.join(', ')} ${unit}${stt.last.met ? ' · meta cumprida ✓' : ''}</p>` : '';
+  const last = stt.last ? `<p class="small muted" style="margin:4px 0 0">Última vez (${fmtDate(stt.last.date)}${stt.last.prev ? `, ${esc(stt.last.prev)}` : stt.last.level !== stt.level ? `, nível ${lvlNo(c.levels, stt.last.level)}` : ''}): ${stt.last.sets.join(', ')} ${unit}${stt.last.met ? ' · meta cumprida ✓' : ''}${stt.last.posture ? ' · postura ✓' : ''}</p>` : '';
   let hint = '';
   if (stt.ready && stt.next && !stt.blocked) hint = `<div class="hint hint-up">Cumpriste a meta em 2 sessões seguidas. Sobe para o nível ${lvlNo(c.levels, stt.level + 1)}: <b>${esc(stt.next.name)}</b> (${caliDose(stt.next)}).<br><button class="btn btn-sm btn-soft" style="margin-top:8px" data-action="cali-level" ${data} data-to="${stt.level + 1}">Subir para o nível ${lvlNo(c.levels, stt.level + 1)}</button></div>`;
+  else if (stt.noPosture && stt.next) hint = `<div class="hint hint-ctx">Cumpriste o tempo 2 vezes seguidas, mas falta a postura marcada nas duas (${esc(lvl.posture)}). Fica neste nível até a manteres.</div>`;
   else if (stt.ready && stt.blocked) hint = `<div class="hint hint-ctx">Meta cumprida 2 vezes seguidas. O nível seguinte (${esc(stt.next.name)}) só quando ${esc(stt.blocked.title.toLowerCase())} também estiver no último nível (${esc(stt.blocked.levels[stt.blocked.levels.length - 1].name)}). Até lá, mantém e faz as reps mais limpas.</div>`;
   else if (stt.ready && !stt.next) hint = `<div class="hint hint-up">Meta do último nível cumprida 2 vezes seguidas 🌸 Continua: ${hold ? 'acrescenta 5 s por série aos poucos' : 'acrescenta 1 rep por série aos poucos'}.</div>`;
-  const goal = stt.next ? `Meta para subir: ${lvl.sets} × ${lvl.target} ${unit} em 2 sessões seguidas` : `Último nível: meta ${lvl.sets} × ${lvl.target} ${unit}`;
+  const goal = stt.next ? `Meta para subir: ${lvl.sets} × ${lvl.target} ${unit} em 2 sessões seguidas${lvl.posture ? ', com a postura marcada' : ''}` : `Último nível: meta ${lvl.sets} × ${lvl.target} ${unit}`;
   return `<div class="cali" data-cali-block="${key}">
     <div class="row cali-head"><span class="tag">${esc(c.title)}</span><span class="small muted">nível ${lvlNo(c.levels, st.level)}/${lvlTop(c.levels)}</span><span class="spacer"></span>
       <button class="btn btn-sm btn-ghost" data-action="cali-level" ${data} data-to="${st.level - 1}" ${st.level ? '' : 'disabled'} aria-label="Nível anterior">◀</button>
@@ -2918,7 +2973,7 @@ function caliBlock(key, st, ctx, iso) {
     <h3 style="margin:6px 0 2px">${esc(lvl.name)} <span class="dose">${caliDose(lvl)}</span></h3>
     <p class="small" style="margin:0 0 4px">${esc(lvl.desc)}</p>
     <p class="small muted" style="margin:0 0 6px">${goal}. ${esc(c.where)}.</p>
-    ${hint}${rows}${last}
+    ${hint}${rows}${stt.next ? postureRow(lvl, st, 'cali-posture', data) : ''}${last}
   </div>`;
 }
 function caliCard(dow, draft, at = 'start') {
@@ -2956,7 +3011,7 @@ function handstandCard(iso) {
 function caliHolder(ctx, iso) { return ctx === 'home' ? nightState(iso) : getDraft(iso, ui.dow); }
 function caliSaveHome(iso) {
   const st = nightState(iso), hs = st.cali && st.cali.hs;
-  if (hs) caliRecord('hs', iso, hs.level, caliVals(hs));
+  if (hs) caliRecord('hs', iso, hs.level, caliVals(hs), hs.posture);
 }
 
 function routineItem(kind, i, done, title, dose, desc, extra = '') {
@@ -3595,7 +3650,7 @@ function daySummary(dow, iso = todayIso()) {
         + (e.warm && e.warm.length ? ` (aquec. ${e.warm.map((x) => `${fmtKg(x.w)}×${x.r}`).join(', ')})` : ''),
     }));
     const notes = done.entries.filter((e) => (db.notes[e.exercise] || '').trim()).map((e) => ({ name: e.exercise, text: db.notes[e.exercise].trim() }));
-    const caliRow = (k) => ({ name: `${k.title}: ${k.name}`, text: `${k.sets.join(', ')} ${k.unit === 's' ? 's' : 'reps'}${k.met ? ' (meta ✓)' : ''}` });
+    const caliRow = (k) => ({ name: `${k.title}: ${k.name}`, text: `${k.sets.join(', ')} ${k.unit === 's' ? 's' : 'reps'}${k.met ? ' (meta ✓)' : ''}${k.posture ? ' (postura ✓)' : ''}` });
     const atEnd = (k) => CALI_BY[k.key] && caliAt(CALI_BY[k.key]) === 'end';
     rows.unshift(...(done.cali || []).filter((k) => !atEnd(k)).map(caliRow));
     rows.push(...(done.cali || []).filter(atEnd).map(caliRow));
@@ -3881,11 +3936,16 @@ main.addEventListener('click', (ev) => {
   if (a === 'home-level') {
     const { key } = el.dataset, ex = HOME_EX[key], to = Number(el.dataset.to);
     if (to < 0 || to >= ex.levels.length) return;
+    if (to > homeProg(key).level && !homePostureOk(key, el.dataset.iso)) { toast(POSTURE_ERR(ex.levels[homeProg(key).level])); return; }
     db.homeProg[key] = { level: to, target: ex.levels[to].min };
     const d = (db.homeDraft || {})[el.dataset.iso];
     if (d && d.items[key] && !d.items[key].sets.some((y) => y.done)) delete d.items[key];
     else if (d && d.items[key]) d.items[key] = { level: to, target: ex.levels[to].min, sets: d.items[key].sets.map((y) => ({ ...y })) };
     save(); render(); toast(`${ex.title}: ${ex.levels[to].name}`); return;
+  }
+  if (a === 'home-posture') {
+    const st = homeState(el.dataset.iso, ui.dow, el.dataset.key);
+    st.posture = !st.posture; save(); render(); return;
   }
   if (a === 'home-finish') {
     const e = homeFinish(el.dataset.iso, ui.dow);
@@ -3936,11 +3996,18 @@ main.addEventListener('click', (ev) => {
     else if (ctx === 'gym') startTimer(90, 'Próx. exercício');
     return;
   }
+  if (a === 'cali-posture') {
+    const { key, ctx } = el.dataset, st = caliState(caliHolder(ctx, el.dataset.iso), key);
+    st.posture = !st.posture;
+    if (ctx === 'home') caliSaveHome(el.dataset.iso);
+    save(); render(); return;
+  }
   if (a === 'cali-level') {
     const { key, ctx } = el.dataset, iso2 = el.dataset.iso, to = Number(el.dataset.to);
-    const err = caliSetLevel(key, to);
-    if (err) { toast(err); return; }
     const holder = caliHolder(ctx, iso2);
+    // Sugestão já ganha em 2 sessões seguidas: não depende das séries de hoje
+    const err = caliSetLevel(key, to, caliStatus(key).ready ? null : (holder.cali || {})[key]);
+    if (err) { toast(err); return; }
     if (holder.cali && holder.cali[key] && !holder.cali[key].sets.some((y) => y.done)) delete holder.cali[key];
     else if (holder.cali && holder.cali[key]) { holder.cali[key] = { level: caliLevel(key), sets: [] }; if (ctx === 'home') caliSaveHome(iso2); }
     save(); render();
@@ -4264,7 +4331,7 @@ $('#ficheiro-import').addEventListener('change', async (ev) => {
     const data = JSON.parse(await f.text());
     if (!Array.isArray(data.sessions)) throw new Error('formato');
     if (!confirm(`Importar backup com ${data.sessions.length} treinos? Os dados atuais serão substituídos.`)) return;
-    db = data.version === 2 ? withDefaults(data) : migrateV1(data); // aceita backups da versão 1
+    db = data.version === 2 ? withDefaults(migrateLevels(data)) : migrateV1(data); // aceita backups da versão 1
     save(); render(); toast('Backup importado ✅');
   } catch (e) { toast('Ficheiro inválido'); }
 });

@@ -70,6 +70,7 @@ async function open(browser, day) {
       await page.fill(`.cali-set[data-cali="lsit"][data-j="${j}"] input`, j === 2 ? '22' : '20');
       await page.click(`.cali-set[data-cali="lsit"][data-j="${j}"] [data-action="cali-tick"]`);
     }
+    await page.click('[data-cali-block="lsit"] [data-action="cali-posture"]');
     await page.click('[data-action="finish"]');
     const b = await page.evaluate(() => {
       const s = db.sessions.find((x) => x.date === todayIso());
@@ -77,6 +78,7 @@ async function open(browser, day) {
       // 2.ª sessão seguida (sexta), também com a meta cumprida
       const d = getDraft('2026-12-18', 5);
       d.cali.lsit.sets.forEach((x) => { x.v = '20'; x.done = true; });
+      d.cali.lsit.posture = true;
       const s2 = finishWorkout(d);
       return { cali: s && s.cali, oneReady: one.ready, two: caliStatus('lsit').ready, changes: s2.changes };
     });

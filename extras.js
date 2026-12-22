@@ -76,12 +76,12 @@ const STRETCHES = [
 ];
 
 // ROTINA DA NOITE (todos os dias, em casa, antes de dormir, sem limite de tempo:
-// ~18–20 min). Movimentos calmos e alongamentos estáticos de 30–45 s.
+// ~20–23 min). Movimentos calmos e alongamentos estáticos de 30–45 s.
 // Postura curvada: nada que arredonde as costas ou afaste as omoplatas
 // (exceção: cat-cow, a pedido do Monteiro, porque acaba a arquear);
 // preferência por abrir o peito e esticar os dorsais.
 // Fixos todas as noites: torácica (open books, cat-cow, rotação torácica com
-// a mão na nuca) e anca (90/90, círculos de anca). Mais 1 de posteriores, 1 de
+// a mão na nuca) e anca (90/90, círculos de anca). Mais 2 de posteriores/compressão, 1 de
 // flexores da anca, 1 de peito/ombros, 1 de dorsais e 3 de postura (costas
 // curvadas e ombros para a frente), que variam de dia para dia.
 // Nos dias de treino não repete o que já está no aquecimento ou nos
@@ -97,10 +97,11 @@ const NIGHT_ROUTINE = [
   // Anca (fixos)
   { name: '90/90 de anca', cat: 'anca', fixed: true, secs: 90, dose: '10 transições', desc: 'Sentado com as duas pernas dobradas a 90°. Roda os joelhos de um lado para o outro, peito alto; apoia as mãos atrás se precisares.' },
   { name: 'Círculos de anca em quatro apoios', cat: 'anca', fixed: true, secs: 75, side: true, dose: '5 + 5 por lado', desc: 'De quatro apoios, costas direitas, faz círculos grandes e lentos com o joelho (frente, lado, trás), 5 num sentido e 5 no outro, sem rodar o tronco.' },
-  // Posteriores (1 por noite; costas apoiadas ou direitas)
-  { name: 'Isquiotibiais deitado com elástico', cat: 'posteriores', secs: 80, side: true, dose: '40 s por lado', desc: 'Deitado de costas, elástico (ou toalha) no pé, sobe a perna esticada até sentir alongar. Costas e cabeça no chão.' },
-  { name: 'Isquiotibiais em pé com pé num degrau', cat: 'posteriores', same: ['Isquiotibiais em pé com pé no banco'], secs: 80, side: true, dose: '40 s por lado', desc: 'Calcanhar num degrau ou cadeira baixa, perna esticada. Peito alto: inclina a partir da anca, sem arredondar as costas.' },
-  { name: 'Isquiotibiais na ombreira da porta', cat: 'posteriores', secs: 80, side: true, dose: '40 s por lado', desc: 'Deitado de costas numa porta aberta: uma perna esticada no chão, a outra esticada apoiada na ombreira. Aproxima-te até sentir alongar, sem esforço.' },
+  // Posteriores e compressão (2 destes 3 todas as noites, pedido do Monteiro para o L-sit).
+  // O pike é sentado, mas a dobrar pela anca com as costas direitas (nunca arredondadas).
+  { name: 'Pike stretch sentado', cat: 'posteriores', secs: 100, dose: '2 × 30–45 s', desc: 'Senta-te na beira de uma almofada ou toalha dobrada, pernas esticadas e juntas à frente. Peito alto: inclina a partir da anca, com as costas direitas, até sentir a parte de trás das coxas. Se as costas arredondarem, volta um pouco atrás ou dobra ligeiramente os joelhos. Descansa 10 s entre as duas.' },
+  { name: 'Elevações de pernas sentado', cat: 'posteriores', secs: 150, dose: '3 × 8, 2 s em cima', desc: 'Sentado no chão, pernas esticadas e juntas, mãos no chão ao lado das coxas, costas direitas. Levanta as duas pernas sem dobrar os joelhos, aguenta 2 s em cima e desce devagar. Descansa ~20 s entre séries. Se for demais, levanta uma perna de cada vez ou põe as mãos mais atrás.' },
+  { name: 'Posteriores deitado com toalha', cat: 'posteriores', same: ['Isquiotibiais deitado com elástico'], secs: 80, side: true, dose: '30–45 s por perna', desc: 'Deitado de costas, toalha à volta do pé, sobe a perna esticada até sentir alongar. A outra perna fica no chão; costas e cabeça apoiadas.' },
   // Flexores da anca (1 por noite)
   { name: 'Couch stretch', cat: 'flexores', secs: 80, side: true, dose: '40 s por lado', desc: 'Joelho de trás junto à parede ou sofá, pé apoiado atrás. Tronco direito e aperta o glúteo.' },
   { name: 'Flexor da anca ajoelhado', cat: 'flexores', secs: 80, side: true, dose: '40 s por lado', desc: 'Um joelho no chão (com uma almofada), aperta o glúteo desse lado e empurra a anca para a frente.' },
@@ -127,6 +128,8 @@ const NIGHT_ROUTINE = [
   { name: 'Prone cobra', cat: 'postura', secs: 90, dose: '3 × 20 s', desc: 'Deitado de barriga para baixo, braços ao lado do corpo, palmas para baixo. Levanta o peito e as mãos do chão, roda os polegares para fora e junta as omoplatas; olha para o chão. 20 s, descansa 10 s, 3 vezes.' },
   { name: 'Bird dog', cat: 'postura', secs: 75, dose: '8 por lado', desc: 'De quatro apoios, estica o braço e a perna opostos até ficarem alinhados com as costas, sem rodar a anca; pausa 2 s e volta.' },
   // Outras zonas (só quando a zona do dia já foi feita no ginásio)
+  { name: 'Isquiotibiais em pé com pé num degrau', cat: 'outra', same: ['Isquiotibiais em pé com pé no banco'], secs: 80, side: true, dose: '40 s por lado', desc: 'Calcanhar num degrau ou cadeira baixa, perna esticada. Peito alto: inclina a partir da anca, sem arredondar as costas.' },
+  { name: 'Isquiotibiais na ombreira da porta', cat: 'outra', secs: 80, side: true, dose: '40 s por lado', desc: 'Deitado de costas numa porta aberta: uma perna esticada no chão, a outra esticada apoiada na ombreira. Aproxima-te até sentir alongar, sem esforço.' },
   { name: 'Dead bug', cat: 'outra', secs: 75, dose: '2 × 6 por lado, lento', desc: 'Deitado de costas, braços para o teto e joelhos a 90°. Estica o braço e a perna opostos devagar, com a lombar sempre colada ao chão.' },
   { name: 'Rotação da coluna deitado', cat: 'outra', secs: 80, side: true, dose: '40 s por lado', desc: 'Deitado de costas, braços em T. Leva os joelhos dobrados para um lado com os ombros no chão; respira fundo.' },
   { name: 'Adutores em sapo', cat: 'outra', secs: 45, dose: '45 s', desc: 'De quatro apoios, afasta os joelhos devagar com os pés para fora e leva a anca para trás até sentir a parte de dentro das coxas.' },
@@ -136,6 +139,7 @@ const NIGHT_ROUTINE = [
 // Sem limite de tempo (pedido do Monteiro): 3 de postura todas as noites.
 const NIGHT_PLAN = ['toracica', 'anca', 'posteriores', 'flexores', 'peito', 'dorsais', 'postura'];
 const NIGHT_POSTURE = [3, 3];
+const NIGHT_HAMS = [2, 2]; // posteriores/compressão: 2 todas as noites
 
 // Teste de flexibilidade (1 vez por mês)
 const FLEX_TEST = {
@@ -162,15 +166,18 @@ const CARDIO_MACHINES = ['Passadeira inclinada', 'Bicicleta', 'Elíptica'];
 //   exercício (já não vem nada depois). Substitui o core desse dia.
 //   days = dias da semana (0 = domingo).
 //   needs = só desbloqueia quando essa progressão estiver no último nível.
+//   posture (num nível) = o que tens de manter. Só deixa subir desse nível
+//   se marcares «Mantive a postura» (além da meta, para a app sugerir).
 // =====================================================================
 const CALI = [
   {
     key: 'lsit', title: 'L-sit', gym: true, at: 'end', days: [2, 5], muscles: ['abs'], sec: ['triceps'], where: 'Paralelas ou 2 bancos',
     levels: [
-      { name: 'Suporte de braços esticados', sets: 3, target: 20, unit: 's', desc: 'Nas paralelas (ou entre 2 bancos), braços esticados, ombros para baixo e longe das orelhas, corpo direito. Aguenta sem dobrar os cotovelos.' },
-      { name: 'Tuck sit', sets: 3, target: 15, unit: 's', desc: 'Em suporte, sobe os joelhos dobrados até à altura da anca e aguenta. Costas direitas, ombros para baixo.' },
-      { name: 'L-sit com uma perna esticada', sets: 3, target: 10, unit: 's', desc: 'Como o tuck sit, mas com uma perna esticada à frente à altura da anca e a outra dobrada. Troca de perna em cada série.' },
-      { name: 'L-sit', sets: 3, target: 10, unit: 's', desc: 'As duas pernas esticadas e juntas à frente, à altura da anca, pontas dos pés esticadas. Braços esticados e ombros para baixo.' },
+      { name: 'Suporte de braços esticados', sets: 3, target: 20, unit: 's', posture: 'costas direitas, braços e pernas esticados', desc: 'Nas paralelas (ou entre 2 bancos), braços esticados, ombros para baixo e longe das orelhas, corpo direito. Aguenta sem dobrar os cotovelos.' },
+      { name: 'Tuck sit', sets: 3, target: 15, unit: 's', posture: 'costas direitas, joelhos à altura da anca', desc: 'Em suporte, sobe os joelhos dobrados até à altura da anca e aguenta. Costas direitas, ombros para baixo.' },
+      { name: 'L-sit com uma perna esticada', sets: 3, target: 10, unit: 's', posture: 'costas direitas, perna da frente bem esticada', desc: 'Como o tuck sit, mas com uma perna esticada à frente à altura da anca e a outra dobrada. Troca de perna em cada série.' },
+      { name: 'Uma perna esticada, alternando', sets: 3, target: 20, from: 10, unit: 's', posture: 'costas direitas, a perna esticada sem dobrar o joelho', desc: 'Em tuck sit, estica uma perna à frente à altura da anca durante ~5 s, dobra-a e estica a outra, sem pousar os pés. Continua a alternar até ao fim da série. Se as costas arredondarem ou o joelho dobrar, a série acaba aí.' },
+      { name: 'L-sit', sets: 3, target: 10, unit: 's', posture: 'costas direitas, pernas bem esticadas', desc: 'As duas pernas esticadas e juntas à frente, à altura da anca, pontas dos pés esticadas. Braços esticados e ombros para baixo.' },
     ],
   },
   {
@@ -338,10 +345,11 @@ const HOME_EX = {
   lsit: {
     title: 'L-sit entre duas cadeiras', muscles: ['abs'], sec: ['triceps'], cali: 'lsit', where: '2 cadeiras robustas encostadas a uma parede',
     levels: [
-      { name: 'Suporte de braços esticados', sets: 3, min: 10, max: 20, unit: 's', desc: 'Mãos nos assentos das duas cadeiras, braços esticados, ombros para baixo. Levanta os pés do chão e aguenta.' },
-      { name: 'Tuck sit', sets: 3, min: 8, max: 15, unit: 's', desc: 'Em suporte, sobe os joelhos dobrados até à altura da anca e aguenta. Costas direitas.' },
-      { name: 'L-sit com uma perna esticada', sets: 3, min: 5, max: 10, unit: 's', desc: 'Uma perna esticada à frente e a outra dobrada. Troca de perna em cada série.' },
-      { name: 'L-sit', sets: 3, min: 5, max: 15, unit: 's', desc: 'As duas pernas esticadas à frente à altura da anca. Braços esticados e ombros para baixo.' },
+      { name: 'Suporte de braços esticados', sets: 3, min: 10, max: 20, unit: 's', posture: 'costas direitas, braços e pernas esticados', desc: 'Mãos nos assentos das duas cadeiras, braços esticados, ombros para baixo. Levanta os pés do chão e aguenta.' },
+      { name: 'Tuck sit', sets: 3, min: 8, max: 15, unit: 's', posture: 'costas direitas, joelhos à altura da anca', desc: 'Em suporte, sobe os joelhos dobrados até à altura da anca e aguenta. Costas direitas.' },
+      { name: 'L-sit com uma perna esticada', sets: 3, min: 5, max: 10, unit: 's', posture: 'costas direitas, perna da frente bem esticada', desc: 'Uma perna esticada à frente e a outra dobrada. Troca de perna em cada série.' },
+      { name: 'Uma perna esticada, alternando', sets: 3, min: 10, max: 20, unit: 's', posture: 'costas direitas, a perna esticada sem dobrar o joelho', desc: 'Entre as cadeiras, estica uma perna ~5 s, dobra-a e estica a outra, sem pousar os pés. Alterna até ao fim da série, com as costas direitas.' },
+      { name: 'L-sit', sets: 3, min: 5, max: 15, unit: 's', posture: 'costas direitas, pernas bem esticadas', desc: 'As duas pernas esticadas à frente à altura da anca. Braços esticados e ombros para baixo.' },
     ],
   },
   handstand: {
