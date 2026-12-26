@@ -13,6 +13,7 @@
 
 const STORAGE_KEY = 'planoTreino.v2';
 const OLD_KEY = 'planoTreino.v1';
+const BROKEN_KEY = 'planoTreino.v2.recuperar'; // cópia dos dados se não se conseguirem ler
 const DIAS = ['Domingo', 'Segunda', 'Terça', 'Quarta', 'Quinta', 'Sexta', 'Sábado'];
 const DIAS_CURTOS = ['Dom', 'Seg', 'Ter', 'Qua', 'Qui', 'Sex', 'Sáb'];
 const ORDEM_DIAS = [1, 2, 3, 4, 5, 6, 0];
@@ -129,7 +130,11 @@ const TEMPLATES = {
 const pad = (n) => String(n).padStart(2, '0');
 const isoDate = (d) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
 const parseDate = (s) => { const [y, m, d] = s.split('-').map(Number); return new Date(y, m - 1, d); };
-const todayIso = () => isoDate(new Date());
+// O dia da app começa às 4h: um treino que passa da meia-noite, ou a rotina da noite
+// feita depois da meia-noite, continua no dia em que começou.
+const DAY_START_H = 4;
+const agora = () => { const d = new Date(); d.setHours(d.getHours() - DAY_START_H); return d; };
+const todayIso = () => isoDate(agora());
 function mondayOf(date) {
   const d = new Date(date.getFullYear(), date.getMonth(), date.getDate());
   d.setDate(d.getDate() - ((d.getDay() + 6) % 7));
@@ -268,7 +273,7 @@ function freshDb() {
   return {
     version: DATA_VERSION,
     settings: {
-      startDate: isoDate(mondayOf(new Date())), // Segunda-feira da semana 1 do plano 1
+      startDate: isoDate(mondayOf(agora())), // Segunda-feira da semana 1 do plano 1
       increment: 2.5,
       barWeight: 20,
       smithWeight: 15,
@@ -296,7 +301,7 @@ function freshDb() {
     deload: null,    // semana leve ativa: { start, end }
     deloadDismissed: null, // data da última sessão quando disse «Agora não»
     balanceSeen: {}, // balanços de plano já vistos: { idx: true }
-    pauseFrom: isoDate(mondayOf(new Date())), // semanas sem treinos a partir daqui não contam para o plano
+    pauseFrom: isoDate(mondayOf(agora())), // semanas sem treinos a partir daqui não contam para o plano
     homeProg: {},    // treino em casa: progressão por exercício { key: { level, target } }
     homeDraft: {},   // treino em casa em curso: { 'AAAA-MM-DD': { dow, warm, items } }
     homeLog: [],     // treinos em casa feitos: [{ date, dow, items: [...] }]
@@ -370,48 +375,59 @@ function migrateLevels(d) {
 const lvlNo = (levels, i) => (levels[i] && levels[i].label) || String(i + 1);
 const lvlTop = (levels) => lvlNo(levels, levels.length - 1);
 
+// Dados guardados ou importados (v1, v2 ou v3) → formato atual
+function upgradeData(data) {
+  if ((data.version || 1) < 2 && !data.plans) return migrateV1(data); // versão 1
+  migrateLevels(data);
+  const d = withDefaults(data);
+  // Formato antigo: os planos atuais/futuros são refeitos em getPlan (histórico mantém-se)
+  if ((data.version || 2) < DATA_VERSION) { for (const p of Object.values(d.plans || {})) delete p.rules; d.version = DATA_VERSION; }
+  return upgradeOld(d);
+}
+// Acertos feitos uma vez em dados de versões anteriores
+function upgradeOld(d) {
+  // Versão anterior guardava o peso de uma caneleira (par fixo): passa a lista
+  if (d.settings.ankleKg !== undefined) {
+    const k = num(d.settings.ankleKg);
+    if (!Array.isArray(d.settings.ankles) && k !== null) d.settings.ankles = k > 0 ? [k, k] : [];
+    delete d.settings.ankleKg;
+  }
+  // O utilizador voltou a incluir as remadas com barra (só a dobradiça com carga lhe dói):
+  // tira-as dos excluídos uma vez, se tiverem sido excluídas na app.
+  if (!d.rowsBack) {
+    const back = (n) => /row/i.test(n) && /barbell|t-bar|pendlay|yates|smith/i.test(n);
+    d.excluded = (d.excluded || []).filter((n) => !back(n));
+    for (const n of Object.keys(d.excludedWhy || {})) if (back(n)) delete d.excludedWhy[n];
+    d.rowsBack = true;
+  }
+  // Dias sem ginásio passam a ter treino em casa: as reorganizações antigas da
+  // semana (músculos passados para outros dias) saem desta semana em diante.
+  if (!d.homeV) {
+    const mon = isoDate(mondayOf(agora()));
+    for (const k of Object.keys(d.overrides || {})) if (d.overrides[k].why === 'off' && k.split('|')[0] >= mon) delete d.overrides[k];
+    d.homeV = 1;
+  }
+  return d;
+}
 function load() {
+  let raw = null;
   try {
-    const raw = localStorage.getItem(STORAGE_KEY);
-    if (raw) {
-      const parsed = JSON.parse(raw);
-      migrateLevels(parsed);
-      const d = withDefaults(parsed);
-      // Formato antigo: os planos atuais/futuros são refeitos em getPlan (histórico mantém-se)
-      if ((d.version || 2) < DATA_VERSION) { for (const p of Object.values(d.plans || {})) delete p.rules; d.version = DATA_VERSION; }
-      return d;
-    }
+    raw = localStorage.getItem(STORAGE_KEY);
+    if (raw) return upgradeData(JSON.parse(raw));
     const old = localStorage.getItem(OLD_KEY);
-    if (old) { const m = migrateV1(JSON.parse(old)); localStorage.setItem(STORAGE_KEY, JSON.stringify(m)); return m; }
-  } catch (e) { console.warn('Erro a ler dados', e); }
-  return freshDb();
+    if (old) { const m = upgradeOld(migrateV1(JSON.parse(old))); localStorage.setItem(STORAGE_KEY, JSON.stringify(m)); return m; }
+  } catch (e) {
+    console.warn('Erro a ler dados', e);
+    // Não perder o que lá estava: fica uma cópia antes de a app gravar por cima
+    try { if (raw) localStorage.setItem(BROKEN_KEY, raw); } catch (e2) { /* sem espaço */ }
+  }
+  return upgradeOld(freshDb());
 }
 function save() {
   try { localStorage.setItem(STORAGE_KEY, JSON.stringify(db)); }
   catch (e) { toast('⚠️ Não foi possível guardar'); }
 }
 let db = load();
-// O utilizador voltou a incluir as remadas com barra (só a dobradiça com carga lhe dói):
-// tira-as dos excluídos uma vez, se tiverem sido excluídas na app.
-// Versão anterior guardava o peso de uma caneleira (par fixo): passa a lista
-if (db.settings.ankleKg !== undefined) {
-  const k = num(db.settings.ankleKg);
-  if (!Array.isArray(db.settings.ankles) && k !== null) db.settings.ankles = k > 0 ? [k, k] : [];
-  delete db.settings.ankleKg;
-}
-if (!db.rowsBack) {
-  const back = (n) => /row/i.test(n) && /barbell|t-bar|pendlay|yates|smith/i.test(n);
-  db.excluded = (db.excluded || []).filter((n) => !back(n));
-  for (const n of Object.keys(db.excludedWhy || {})) if (back(n)) delete db.excludedWhy[n];
-  db.rowsBack = true;
-}
-// Dias sem ginásio passam a ter treino em casa: as reorganizações antigas da
-// semana (músculos passados para outros dias) saem desta semana em diante.
-if (!db.homeV) {
-  const mon = isoDate(mondayOf(new Date()));
-  for (const k of Object.keys(db.overrides || {})) if (db.overrides[k].why === 'off' && k.split('|')[0] >= mon) delete db.overrides[k];
-  db.homeV = 1;
-}
 
 // ---------------------------------------------------------------------
 // 2. Semanas e planos
@@ -434,7 +450,7 @@ function isSkippedWeek(mon) {
   if (mon < from || trainedWeeks().set.has(mon)) return false;
   const week = [0, 1, 2, 3, 4].map((k) => addDays(mon, k));
   if (week.every(isOff)) { const long = offLongDays(); return week.some((d) => long.has(d)); }
-  return mon < isoDate(mondayOf(new Date()));
+  return mon < isoDate(mondayOf(agora()));
 }
 function skippedBefore(mon) {
   const c = trainedWeeks();
@@ -910,13 +926,13 @@ const planIsValid = (plan) => !Object.keys(planProblems(plan)).length;
 // GERADOR: escolhe exercícios para cada vaga dos moldes, sem repetir
 // nenhum exercício do plano anterior nem repetir dentro do mesmo plano.
 // Cada dia é sorteado de novo até cumprir as regras (dayProblems).
-function generateDay(dow, used, exclude, soft, stagnant = new Set(), tmpl = TEMPLATES[dow]) {
+function generateDay(dow, used, exclude, soft, stagnant = new Set(), tmpl = TEMPLATES[dow], lax = false) {
+  let best = null; // lax: em vez de falhar, o dia com menos regras por cumprir
   for (let attempt = 0; attempt < 60; attempt++) {
     const taken = new Set(used);
     const slots = tmpl.map((t) => {
       const all = LIBRARY.filter((e) => !BANNED.test(e.name) && t.groups.some((g) => e.groups.includes(g)));
       const mine = all.filter((e) => usable(e) && coreLevelOk(e)); // sem os excluídos pelo utilizador nem core já fácil
-      const pool = mine.length ? mine : all;
       const tries = [
         (e) => !taken.has(e.name) && !exclude.has(e.name) && !soft.has(e.name) && !painSimilar(e),
         (e) => !taken.has(e.name) && !exclude.has(e.name),
@@ -925,7 +941,13 @@ function generateDay(dow, used, exclude, soft, stagnant = new Set(), tmpl = TEMP
         () => true,
       ];
       let cands = [];
-      for (const f of tries) { cands = pool.filter(f); if (cands.length) break; }
+      for (const f of tries) {
+        cands = mine.filter(f);
+        // Já só há repetidos (ex. poucos leg curls, com os excluídos): outro exercício do mesmo músculo
+        if (!cands.length && f === tries[3]) cands = LIBRARY.filter((e) => usable(e) && coreLevelOk(e) && !BANNED.test(e.name) && !taken.has(e.name) && all.some((x) => x.muscles[0] === e.muscles[0]));
+        if (cands.length) break;
+      }
+      if (!cands.length) cands = all;
       const ex = pick(cands);
       taken.add(ex.name);
       const [repMin, repMax] = slotRange(ex.name, t.reps); // pranchas: segundos
@@ -946,13 +968,49 @@ function generateDay(dow, used, exclude, soft, stagnant = new Set(), tmpl = TEMP
       });
     }
     const sorted = sortDay(slots);
-    if (!dayProblems(dow, sorted).length) { sorted.forEach((s) => used.add(s.name)); return sorted; }
+    const n = dayProblems(dow, sorted).length;
+    if (!n) { sorted.forEach((s) => used.add(s.name)); return sorted; }
+    if (lax && (!best || n < best.n)) best = { n, slots: sorted };
   }
+  if (best) { best.slots.forEach((s) => used.add(s.name)); return best.slots; }
   throw new Error(`Não foi possível gerar ${DIAS[dow]} com as regras`);
 }
 // keep = dias a manter tal como estão (com aquecimento/alongamentos/dropsets de base)
+// Nunca falha: se com os exercícios excluídos não der para cumprir tudo, cede por esta ordem:
+//   1. todas as regras; 2. deixa repetir exercícios do plano anterior; 3. parte do plano
+//   anterior e troca tudo o que der (varyPlan); 4. o plano com menos regras por cumprir (fica com plan.lax).
 function generatePlan(idx, avoid = [], keep = {}, base = null) {
-  const exclude = new Set(planNames(db.plans[idx - 1]));
+  const plan = tryGeneratePlan(idx, avoid, keep, base) || tryGeneratePlan(idx, avoid, keep, base, { repeat: true });
+  if (plan) return plan;
+  const prev = db.plans[idx - 1];
+  if (prev && !Object.keys(keep).length && planNames(prev).every(usableName) && planIsValid(prev)) {
+    const days = Object.fromEntries([1, 2, 3, 4, 5].map((d) => [d, prev.days[d].map((s) => ({ ...s, id: uid() }))]));
+    const copy = { n: idx + 1, start: planStart(idx), days, createdAt: todayIso(), rules: RULES_VERSION, dropsets: true };
+    varyPlan(copy, idx);
+    addRoutines(copy, prev);
+    return copy;
+  }
+  return tryGeneratePlan(idx, avoid, keep, base, { repeat: true, lax: true });
+}
+// Troca, um a um, os exercícios que vêm do plano anterior por outros que cumpram as regras.
+function varyPlan(plan, idx) {
+  const old = new Set(planNames(db.plans[idx - 1])), before = db.plans[idx];
+  db.plans[idx] = plan; // replaceSlot trabalha sobre db.plans
+  for (const dow of [1, 2, 3, 4, 5]) {
+    for (const { id } of [...plan.days[dow]]) {
+      const i = plan.days[dow].findIndex((s) => s.id === id);
+      if (!old.has(plan.days[dow][i].name)) continue;
+      const saved = clone(plan.days[dow]);
+      const ex = replaceSlot(idx, dow, i);
+      if (ex && (old.has(ex.name) || !planIsValid(plan))) plan.days[dow] = saved; // só interessa se for mesmo novo
+    }
+  }
+  if (before) db.plans[idx] = before; else delete db.plans[idx];
+}
+// O que limita a escolha de exercícios: um plano «lax» só se refaz quando isto mudar
+const laxKey = () => JSON.stringify([RULES_VERSION, [...(db.excluded || [])].sort()]);
+function tryGeneratePlan(idx, avoid, keep, base, { repeat = false, lax = false } = {}) {
+  const exclude = new Set(repeat ? [] : planNames(db.plans[idx - 1]));
   // Regras da semana (tríceps acima da cabeça / pushdown): se todas as opções
   // estavam no plano anterior, essas podem repetir (senão nunca dava).
   for (const need of [isTriOverhead, isTriPushdown]) {
@@ -963,10 +1021,15 @@ function generatePlan(idx, avoid = [], keep = {}, base = null) {
   // Balanço do plano anterior: troca os exercícios em que estagnou e reforça músculos
   const prio = idx > 0 && db.plans[idx - 1] ? balancePriorities(planBalance(idx - 1)) : { groups: [], stagnant: [] };
   const stagnant = new Set(prio.stagnant);
+  let best = null, fails = 0; // lax: o plano com menos problemas
+  const count = (plan) => Object.values(planProblems(plan)).flat().length;
   for (let attempt = 0; attempt < 200; attempt++) {
+    const last = lax && attempt === 199;
     const used = new Set(Object.values(keep).flat().map((s) => s.name));
     const days = {};
-    for (const dow of [1, 2, 3, 4, 5]) days[dow] = keep[dow] || generateDay(dow, used, exclude, soft, stagnant);
+    try {
+      for (const dow of [1, 2, 3, 4, 5]) days[dow] = keep[dow] || generateDay(dow, used, exclude, soft, stagnant, TEMPLATES[dow], lax);
+    } catch (e) { if (++fails >= 10) return null; continue; } // um dia que não dá: 10 vezes chega para desistir
     // Terça: composto leve de quadríceps só se faltar volume semanal de quadríceps
     // Segunda com press de peito plano: metade das vezes entra um press de ombros sentado
     const m1 = mainChestOf(days[1]);
@@ -976,10 +1039,16 @@ function generatePlan(idx, avoid = [], keep = {}, base = null) {
     }
     if (!keep[2] && needsQuadLight({ days })) {
       days[2].forEach((x) => used.delete(x.name));
-      days[2] = generateDay(2, used, exclude, soft, stagnant, TUE_QUAD_LIGHT);
+      try { days[2] = generateDay(2, used, exclude, soft, stagnant, TUE_QUAD_LIGHT, lax); } catch (e) { if (++fails >= 10) return null; continue; }
     }
-    const plan = { n: idx + 1, start: planStart(idx), days, createdAt: todayIso(), rules: RULES_VERSION };
-    if (!planIsValid(plan)) continue; // validação final antes de mostrar
+    let plan = { n: idx + 1, start: planStart(idx), days, createdAt: todayIso(), rules: RULES_VERSION };
+    if (lax) {
+      const n = count(plan);
+      if (!best || n < best.n) best = { n, plan };
+      if (!last && best.n) continue;
+      plan = best.plan;
+      if (best.n) plan.lax = laxKey();
+    } else if (!planIsValid(plan)) continue; // validação final antes de mostrar
     const redo = [1, 2, 3, 4, 5].filter((d) => !keep[d]);
     plan.warmup = { ...((base && base.warmup) || {}) };
     plan.stretch = { ...((base && base.stretch) || {}) };
@@ -989,13 +1058,13 @@ function generatePlan(idx, avoid = [], keep = {}, base = null) {
     // couber, sorteia de novo; só no fim aceita o dropset noutro músculo (ou a terça/sexta sem
     // dropset, ex. com «Sem dropset aqui»).
     const legDropOk = (d) => !DROP_LEG[d] || LIBRARY.some((e) => usable(e) && inDropLeg(e.name, d) && canDropset(e.name, 'hiper'));
-    if (attempt < 150 && redo.some((d) => legDropOk(d) && !plan.days[d].some((s) => s.drop && dropMain(s, d)))) continue;
+    if (!lax && attempt < 150 && redo.some((d) => legDropOk(d) && !plan.days[d].some((s) => s.drop && dropMain(s, d)))) continue;
     addRoutines(plan, db.plans[idx - 1], redo);
     if (prio.groups.length) { const b = boostPlan(plan, prio.groups, redo); if (Object.keys(b).length) plan.boost = b; }
     if (prio.stagnant.length) plan.swappedStagnant = prio.stagnant.filter((n) => !planNames(plan).includes(n));
     return plan;
   }
-  throw new Error('Não foi possível gerar um plano válido');
+  return null;
 }
 
 // Aquecimento e alongamentos do plano: 4 de cada por dia, a preferir os
@@ -1510,7 +1579,7 @@ function getPlan(idx) {
   if (idx >= planIndex() && db.plans[idx].rules === 14) migrateRules14(idx);
   if (idx >= planIndex() && db.plans[idx].rules === 15) migrateRules15(idx);
   if (idx >= planIndex() && db.plans[idx].rules === 16) migrateRules16(idx);
-  if (idx >= planIndex() && (db.plans[idx].rules !== RULES_VERSION || !planIsValid(db.plans[idx]))) refreshPlanRules(idx);
+  if (idx >= planIndex() && (db.plans[idx].rules !== RULES_VERSION || (!planIsValid(db.plans[idx]) && db.plans[idx].lax !== laxKey()))) refreshPlanRules(idx);
   if (idx >= planIndex() && planNames(db.plans[idx]).some((n) => !usableName(n))) { swapUnavailable(idx); save(); }
   if (!db.plans[idx].warmup || (idx >= planIndex() && db.plans[idx].routinesV !== ROUTINES_VERSION)) { // planos antigos
     addRoutines(db.plans[idx], db.plans[idx - 1]);
@@ -2228,7 +2297,7 @@ function balanceText(b) {
 // Sequência de semanas seguidas com pelo menos um treino
 function weekStreak() {
   const weeks = new Set(db.sessions.map((s) => isoDate(mondayOf(parseDate(s.date)))));
-  let cur = mondayOf(new Date());
+  let cur = mondayOf(agora());
   if (!weeks.has(isoDate(cur))) cur.setDate(cur.getDate() - 7); // a semana atual ainda pode vir
   let n = 0;
   while (weeks.has(isoDate(cur))) { n++; cur.setDate(cur.getDate() - 7); }
@@ -2480,7 +2549,7 @@ function autoFinishOldDrafts() {
 // ---------------------------------------------------------------------
 // 5. Interface: estado, toast, cabeçalho
 // ---------------------------------------------------------------------
-const ui = { tab: 'treino', dow: new Date().getDay(), progExercise: null, progMetric: 'peso', flip: {} };
+const ui = { tab: 'treino', dow: agora().getDay(), progExercise: null, progMetric: 'peso', flip: {} };
 const $ = (sel) => document.querySelector(sel);
 
 function toast(msg) {
@@ -2598,7 +2667,7 @@ function planBanners(dow, todayDow) {
 }
 // Balanço a mostrar: o plano acabou (ou está na última semana, de sexta em diante) e ainda não foi visto
 function balanceDue() {
-  const idx = planIndex(), w = weekInPlan(), wd = new Date().getDay();
+  const idx = planIndex(), w = weekInPlan(), wd = agora().getDay();
   if (w === WEEKS_PER_PLAN && (wd >= 5 || wd === 0) && !db.balanceSeen[idx] && db.sessions.some((x) => x.plan === idx + 1)) return idx;
   if (idx > 0 && !db.balanceSeen[idx - 1] && db.sessions.some((x) => x.plan === idx)) return idx - 1;
   return null;
@@ -2735,7 +2804,7 @@ function checkinCard(draft) {
 
 function renderTreino() {
   const iso = todayIso();
-  const todayDow = new Date().getDay();
+  const todayDow = agora().getDay();
   const dow = ui.dow;
   const view = $('#view-treino');
   const name = DAY_NAMES[dow] || 'Descanso';
@@ -2812,7 +2881,7 @@ function renderTreino() {
 // Torácica e anca fixas; 2 de posteriores/compressão; flexores da anca e peito/postura
 // mudam de noite para noite (sorteio com "semente" = data, sem guardar).
 // =====================================================================
-const dateOfDow = (dow) => addDays(isoDate(mondayOf(new Date())), (dow + 6) % 7); // dia desta semana (Seg–Dom)
+const dateOfDow = (dow) => addDays(isoDate(mondayOf(agora())), (dow + 6) % 7); // dia desta semana (Seg–Dom)
 function seeded(seed) { let x = (seed * 2654435761) >>> 0 || 1; return () => { x ^= x << 13; x >>>= 0; x ^= x >>> 17; x ^= x << 5; x >>>= 0; return x / 4294967296; }; }
 const dayNum = (iso) => Math.round(parseDate(iso).getTime() / 864e5);
 // avoid = nomes a evitar se houver alternativa (noite anterior);
@@ -2892,8 +2961,8 @@ function nightCard(iso) {
 }
 function renderNoite() {
   const iso = todayIso();
-  setHeader('Rotina da noite', `${DIAS[new Date().getDay()]}, ${fmtDate(iso)}`);
-  const wd = new Date().getDay();
+  setHeader('Rotina da noite', `${DIAS[agora().getDay()]}, ${fmtDate(iso)}`);
+  const wd = agora().getDay();
   const hs = CALI_BY.hs.days.includes(wd) ? handstandCard(iso) : '';
   $('#view-noite').innerHTML = `${hs}${nightCard(iso)}${mobilityCard()}${flexDue() ? flexCard() : ''}`;
 }
@@ -2910,7 +2979,7 @@ function mobilityDates() {
 }
 function mobilityCard() {
   const dates = mobilityDates();
-  const mon = isoDate(mondayOf(new Date()));
+  const mon = isoDate(mondayOf(agora()));
   const week = (start) => Array.from({ length: 7 }, (_, k) => addDays(start, k));
   const thisWeek = week(mon), n = thisWeek.filter((d) => dates.has(d)).length;
   const dots = thisWeek.map((d, k) => `<span class="mob-dot ${dates.has(d) ? 'on' : ''} ${d === todayIso() ? 'today' : ''}">${DIAS_CURTOS[(k + 1) % 7][0]}</span>`).join('');
@@ -4057,10 +4126,10 @@ main.addEventListener('click', (ev) => {
   if (a === 'stretch-timer') {
     unlockAudio();
     const i = Number(el.dataset.i), side = el.dataset.side === '1';
-    const item = el.closest('.routine');
+    const item = el.closest('.routine'), dow = ui.dow; // o dia em que começou, mesmo que mudes de dia entretanto
     startTimer(side ? STRETCH_SECS * 2 : STRETCH_SECS, side ? 'Alongamento · lado 1' : 'Alongamento', {
       mid: side,
-      onDone: () => { const d = getDraft(todayIso(), ui.dow); d.stretch[i] = true; item.classList.add('done'); save(); },
+      onDone: () => { const d = getDraft(iso, dow); d.stretch[i] = true; item.classList.add('done'); save(); },
     });
   }
   if (a === 'cardio-machine') { getDraft(iso, ui.dow).cardio.machine = el.dataset.m; save(); render(); }
@@ -4324,6 +4393,22 @@ async function exportBackup() {
   setTimeout(() => URL.revokeObjectURL(url), 2000);
   toast('Backup exportado');
 }
+// Substitui os dados pelos do backup. Se alguma coisa falhar, ficam os que cá estavam.
+function importData(data) {
+  const before = db;
+  const reset = () => { weeksCache = { key: '', set: new Set(), skip: {} }; offLongCache = { key: null, set: new Set() }; };
+  try {
+    db = upgradeData(data); reset(); stopTimer();
+    Object.assign(ui, { progExercise: null, badPick: null, histOpen: null, offRange: false });
+    autoFinishOldDrafts();
+    render(); save();
+    return true;
+  } catch (e) {
+    console.warn('Importação falhou', e);
+    db = before; reset(); save(); render();
+    return false;
+  }
+}
 $('#ficheiro-import').addEventListener('change', async (ev) => {
   const f = ev.target.files[0]; ev.target.value = '';
   if (!f) return;
@@ -4331,8 +4416,8 @@ $('#ficheiro-import').addEventListener('change', async (ev) => {
     const data = JSON.parse(await f.text());
     if (!Array.isArray(data.sessions)) throw new Error('formato');
     if (!confirm(`Importar backup com ${data.sessions.length} treinos? Os dados atuais serão substituídos.`)) return;
-    db = data.version === 2 ? withDefaults(migrateLevels(data)) : migrateV1(data); // aceita backups da versão 1
-    save(); render(); toast('Backup importado ✅');
+    if (!importData(data)) throw new Error('dados');
+    toast('Backup importado ✅');
   } catch (e) { toast('Ficheiro inválido'); }
 });
 
@@ -4350,7 +4435,7 @@ let lastDay = todayIso();
 document.addEventListener('visibilitychange', () => {
   if (document.visibilityState !== 'visible') return;
   if (timer.iv) tickTimer();
-  if (todayIso() !== lastDay) { lastDay = todayIso(); ui.dow = new Date().getDay(); autoFinishOldDrafts(); render(); }
+  if (todayIso() !== lastDay) { lastDay = todayIso(); ui.dow = agora().getDay(); autoFinishOldDrafts(); render(); }
 });
 if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
 if ('serviceWorker' in navigator) {

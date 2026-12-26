@@ -300,6 +300,7 @@ function checkPlans(n) {
     // --- 1. 200 planos ---
     const page = await browser.newPage();
     const errors = []; page.on('pageerror', (e) => errors.push(e.message));
+    await page.clock.setFixedTime(new Date('2026-12-22T10:00:00')); // terça: ao fim de semana (descanso) o plano só se refaz quando se abre
     await page.goto(APP);
     const r = await page.evaluate(checkPlans, N);
     console.log(`Planos gerados: ${N}`);
@@ -353,6 +354,7 @@ function checkPlans(n) {
     const p2 = await ctx.newPage();
     p2.on('pageerror', (e) => errors.push(e.message));
     await p2.addInitScript((v) => { if (!sessionStorage.getItem('seed')) { localStorage.setItem('planoTreino.v2', v); sessionStorage.setItem('seed', '1'); } }, old);
+    await p2.clock.setFixedTime(new Date('2026-12-22T10:00:00')); // terça: ao fim de semana (descanso) o plano só se refaz quando se abre
     await p2.goto(APP);
     const m = await p2.evaluate(() => {
       const stored = JSON.parse(localStorage.getItem('planoTreino.v2'));
