@@ -413,3 +413,14 @@ details.hist-bad summary b { color: var(--muted); }
 .home-ex h3 { font-size: 16px; }
 .tag-tempo { background: var(--laca-soft); color: var(--laca); font-size: 11px; padding: 1px 7px; }
 .home-done .pr-list li { margin-bottom: 6px; }
+
+/* Treino ao fim de semana, próximos dias e início do próximo plano */
+.day-types { flex-wrap: wrap; gap: 8px; margin-top: 10px; }
+.rest-box .day-types { justify-content: center; }
+.next-day { display: flex; align-items: center; gap: 8px; padding: 6px 0; flex-wrap: wrap; }
+.next-day > span:first-child { flex: 0 0 78px; font-size: 13px; white-space: nowrap; }
+.next-day select { flex: 0 0 120px; width: auto; min-height: 40px; }
+.next-plan { margin-top: 14px; }
+.next-plan label.field { margin-bottom: 5px; }
+.next-plan input { flex: 1 1 150px; width: auto; }
+.next-plan p { margin: 6px 0 0; }
