@@ -38,9 +38,10 @@ async function importFile(page, text, re) {
       db.notes = { 'Hack Squat': 'pés altos' }; db.bodyweight = [{ date: '2026-12-20', kg: 75 }];
       db.excluded = ['Hack Squat']; db.excludedWhy = { 'Hack Squat': 'equip' }; db.machine = { 'Leg Press': 'discos' };
       db.night = { '2026-12-20': { done: [true] } }; db.settings.increment = 1.25;
+      db.planStarts = { 1: '2027-01-18' }; db.dayPlan = { '2026-12-23': 4 }; db.off = ['2026-12-30'];
       save(); return JSON.stringify(db);
     });
-    const KEYS = ['sessions', 'cali', 'caliLog', 'notes', 'bodyweight', 'excluded', 'machine', 'night', 'settings'];
+    const KEYS = ['sessions', 'cali', 'caliLog', 'notes', 'bodyweight', 'excluded', 'machine', 'night', 'settings', 'planStarts', 'dayPlan', 'off'];
     const pickKeys = (o) => JSON.stringify(KEYS.map((k) => o[k]));
     page = await open(browser, '2026-12-22T10:00:00');
     await importFile(page, backup, 'Backup importado');

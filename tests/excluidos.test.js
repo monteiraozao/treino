@@ -12,7 +12,7 @@
 const path = require('path');
 const { chromium } = require('playwright');
 
-const APP = 'file://' + path.resolve(__dirname, '..', 'index.html');
+const { servir, URL_APP: APP } = require('./servir');
 const UNCOMMON = /reverse hyper|glute ham|\bghd\b|belt squat|sled|tren[oó]|pendulum|chest supported t-bar/i;
 
 (async () => {
@@ -23,6 +23,7 @@ const UNCOMMON = /reverse hyper|glute ham|\bghd\b|belt squat|sled|tren[oó]|pend
   try {
     // --- 1 e 2: plano antigo com uma máquina que saiu da biblioteca ---
     const ctx = await browser.newContext({ viewport: { width: 390, height: 844 } });
+    await servir(ctx);
     const page = await ctx.newPage();
     page.on('pageerror', (e) => errors.push(e.message));
     page.on('dialog', (d) => d.accept());

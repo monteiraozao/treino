@@ -4,12 +4,13 @@
 // Correr: node tests/lsit.test.js
 const path = require('path');
 const { chromium, devices } = require('playwright');
-const APP = 'file://' + path.resolve(__dirname, '..', 'index.html');
+const { servir, URL_APP: APP } = require('./servir');
 let ok = true;
 const check = (cond, msg) => { console.log(`${cond ? '✓' : '✗'} ${msg}`); if (!cond) ok = false; };
 
 async function open(browser, day, seed = null) {
   const ctx = await browser.newContext({ ...devices['iPhone 13'] });
+  await servir(ctx);
   const page = await ctx.newPage();
   page.errors = []; page.on('pageerror', (e) => page.errors.push(e.message));
   page.on('dialog', (d) => d.accept());

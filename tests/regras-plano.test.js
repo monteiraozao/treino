@@ -300,7 +300,6 @@ function checkPlans(n) {
     // --- 1. 200 planos ---
     const page = await browser.newPage();
     const errors = []; page.on('pageerror', (e) => errors.push(e.message));
-    await page.clock.setFixedTime(new Date('2026-12-22T10:00:00')); // terça: ao fim de semana (descanso) o plano só se refaz quando se abre
     await page.goto(APP);
     const r = await page.evaluate(checkPlans, N);
     console.log(`Planos gerados: ${N}`);
@@ -337,6 +336,7 @@ function checkPlans(n) {
     // --- 2. Dados antigos → plano atual refeito, histórico intacto ---
     const old = await page.evaluate(() => {
       const d = freshDb();
+      d.settings.startDate = d.pauseFrom = '2026-12-14';
       d.version = 2;
       const S = (name, role = 'hiper') => ({ id: uid(), name, role, sets: 3, repMin: 8, repMax: 12 });
       d.plans[0] = { n: 1, start: d.settings.startDate, createdAt: d.settings.startDate, dropsets: true, rules: 2, days: {
@@ -352,9 +352,9 @@ function checkPlans(n) {
     });
     const ctx = await browser.newContext();
     const p2 = await ctx.newPage();
+    await p2.clock.setFixedTime(new Date('2026-12-16T10:00:00')); // quarta: ao fim de semana o plano só é aberto (e refeito) quando se escolhe um treino
     p2.on('pageerror', (e) => errors.push(e.message));
     await p2.addInitScript((v) => { if (!sessionStorage.getItem('seed')) { localStorage.setItem('planoTreino.v2', v); sessionStorage.setItem('seed', '1'); } }, old);
-    await p2.clock.setFixedTime(new Date('2026-12-22T10:00:00')); // terça: ao fim de semana (descanso) o plano só se refaz quando se abre
     await p2.goto(APP);
     const m = await p2.evaluate(() => {
       const stored = JSON.parse(localStorage.getItem('planoTreino.v2'));

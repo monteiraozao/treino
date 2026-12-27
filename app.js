@@ -18,7 +18,6 @@ const DIAS = ['Domingo', 'Segunda', 'Terça', 'Quarta', 'Quinta', 'Sexta', 'Sáb
 const DIAS_CURTOS = ['Dom', 'Seg', 'Ter', 'Qua', 'Qui', 'Sex', 'Sáb'];
 const ORDEM_DIAS = [1, 2, 3, 4, 5, 6, 0];
 const DAY_NAMES = { 1: 'Upper', 2: 'Lower', 3: 'Push', 4: 'Pull', 5: 'Legs', 6: 'Descanso', 0: 'Descanso' };
-const WEEKEND = [6, 0]; // sábado e domingo: descanso (rotina da noite à parte)
 const WEEKS_PER_PLAN = 4;
 // Nunca: elevações de glúteos, walking lunges, dobradiça com carga (dor na lombar) e leg press
 const BANNED = /thrust|bridge|hip raise|glute kickback|walking lunge|afundos? a andar|deadlift|good morning|\bstiff|leg press|standing (military|dumbbell|shoulder|barbell) press|push press|military press/i;
@@ -297,6 +296,8 @@ function freshDb() {
     excludedWhy: {}, // porquê: { nome: 'equip' | 'dor' }
     off: [],         // dias sem ginásio (testes, férias): ['AAAA-MM-DD']
     overrides: {},   // treinos mudados numa semana: { 'segunda AAAA-MM-DD|dow': { slots, why: 'off'|'juntar', ... } }
+    planStarts: {},  // início escolhido para um plano: { idx: 'segunda AAAA-MM-DD' }; sem data = de 4 em 4 semanas
+    dayPlan: {},     // treino escolhido para uma data (fim de semana, trocas): { 'AAAA-MM-DD': 1–5 }
     missedAsk: {},   // resposta a «treino de ontem/hoje/juntar»: { 'AAAA-MM-DD': 'ontem'|'hoje'|'juntar' }
     deload: null,    // semana leve ativa: { start, end }
     deloadDismissed: null, // data da última sessão quando disse «Agora não»
@@ -306,6 +307,7 @@ function freshDb() {
     homeDraft: {},   // treino em casa em curso: { 'AAAA-MM-DD': { dow, warm, items } }
     homeLog: [],     // treinos em casa feitos: [{ date, dow, items: [...] }]
     hsSplit: 1,      // pino com o nível 3 já dividido em 3a–3d (migrateHsSplit)
+    xmas26: 1,       // calendário do Natal/Ano Novo de 2026 já aplicado (migrateXmas26)
     lsitSplit: 1,    // L-sit já com o nível «uma perna esticada, alternando» (migrateLsitSplit)
   };
 }
@@ -365,10 +367,31 @@ function migrateLsitSplit(d) {
   for (const h of Object.values(d.homeDraft || {})) up(((h || {}).items || {}).lsit);
   d.lsitSplit = 1;
 }
+// Natal/Ano Novo de 2026 (pedido do Monteiro), aplicado uma vez aos dados que já existiam:
+// plano 1 até 3 jan e plano 2 a 4 jan; os treinos por fazer (Push, Pull, Legs) propostos
+// para 27–29 dez; 30 dez – 3 jan sem ginásio; os dias 23–26 dez sem treino não contam como falhados.
+function migrateXmas26(d) {
+  d.xmas26 = 1;
+  const start = (d.settings || {}).startDate, next = '2027-01-04';
+  if (!start || start >= next) return;
+  d.planStarts = { ...(d.planStarts || {}), 1: next };
+  if (d.plans && d.plans[1]) {
+    if ((d.sessions || []).some((x) => x.plan === 2)) d.plans[1].start = next;
+    else delete d.plans[1]; // ainda sem treinos: é gerado a 4 jan, com o balanço do plano 1 completo
+  }
+  if (d.balanceSeen) delete d.balanceSeen[0]; // o plano 1 ainda não acabou
+  const trained = (iso) => (d.sessions || []).some((x) => x.date === iso)
+    || Object.values(d.drafts || {}).some((x) => x && x.date === iso && (x.entries || []).some((e) => e.sets.some((y) => y.done)));
+  const off = new Set(d.off || []);
+  for (const iso of ['2026-12-23', '2026-12-24', '2026-12-25', '2026-12-26', '2026-12-30', '2026-12-31', '2027-01-01', '2027-01-02', '2027-01-03']) if (!trained(iso)) off.add(iso);
+  d.off = [...off].sort();
+  d.dayPlan = { '2026-12-27': 3, '2026-12-28': 4, '2026-12-29': 5, ...(d.dayPlan || {}) };
+}
 // Níveis de calistenia que mudaram de sítio (dados guardados ou cópias de segurança antigas)
 function migrateLevels(d) {
   if (!d.hsSplit) migrateHsSplit(d);
   if (!d.lsitSplit) migrateLsitSplit(d);
+  if (!d.xmas26) migrateXmas26(d);
   return d;
 }
 // Nome do nível para mostrar: '3a', '3b'… quando o nível tem label, senão o número
@@ -377,7 +400,7 @@ const lvlTop = (levels) => lvlNo(levels, levels.length - 1);
 
 // Dados guardados ou importados (v1, v2 ou v3) → formato atual
 function upgradeData(data) {
-  if ((data.version || 1) < 2 && !data.plans) return migrateV1(data); // versão 1
+  if ((data.version || 1) < 2 && !data.plans) return upgradeOld(migrateV1(data)); // versão 1
   migrateLevels(data);
   const d = withDefaults(data);
   // Formato antigo: os planos atuais/futuros são refeitos em getPlan (histórico mantém-se)
@@ -434,10 +457,10 @@ let db = load();
 // ---------------------------------------------------------------------
 // O contador do plano PAUSA numa semana inteira sem treinos (já passada):
 // essa semana não conta para as 4 semanas do plano.
-let weeksCache = { key: '', set: new Set(), skip: {} };
+let weeksCache = { key: '', set: new Set(), cal: null };
 function trainedWeeks() {
-  const key = `${db.sessions.length}|${(db.sessions[db.sessions.length - 1] || {}).date || ''}|${todayIso()}|${db.pauseFrom}|${db.settings.startDate}|${(db.off || []).join(',')}`;
-  if (weeksCache.key !== key) weeksCache = { key, set: new Set(db.sessions.map((x) => isoDate(mondayOf(parseDate(x.date))))), skip: {} };
+  const key = `${db.sessions.length}|${(db.sessions[db.sessions.length - 1] || {}).date || ''}|${todayIso()}|${db.pauseFrom}|${db.settings.startDate}|${(db.off || []).join(',')}|${JSON.stringify(db.planStarts || {})}`;
+  if (weeksCache.key !== key) weeksCache = { key, set: new Set(db.sessions.map((x) => isoDate(mondayOf(parseDate(x.date))))), cal: null };
   return weeksCache;
 }
 // Semana (segunda-feira) que não conta para o plano (depois de pauseFrom):
@@ -452,26 +475,48 @@ function isSkippedWeek(mon) {
   if (week.every(isOff)) { const long = offLongDays(); return week.some((d) => long.has(d)); }
   return mon < isoDate(mondayOf(agora()));
 }
-function skippedBefore(mon) {
+// Calendário dos planos, semana a semana: { idx: plano, w: semana do plano, skip: em pausa }.
+// Um plano acaba ao fim de 4 semanas que contam, ou na data escolhida em db.planStarts.
+function planWeek(mon) {
   const c = trainedWeeks();
-  if (c.skip[mon] !== undefined) return c.skip[mon];
-  let n = 0;
-  for (let m = db.settings.startDate, k = 0; m < mon && k < 2000; m = addDays(m, 7), k++) if (isSkippedWeek(m)) n++;
-  return (c.skip[mon] = n);
+  const cal = (c.cal ||= { map: {}, next: db.settings.startDate, idx: 0, n: 0 });
+  for (let k = 0; cal.next <= mon && k < 3000; k++, cal.next = addDays(cal.next, 7)) {
+    const forced = (db.planStarts || {})[cal.idx + 1];
+    if (forced ? cal.next >= forced : cal.n >= WEEKS_PER_PLAN) { cal.idx++; cal.n = 0; }
+    const skip = isSkippedWeek(cal.next);
+    cal.map[cal.next] = { idx: cal.idx, w: cal.n + 1, skip };
+    if (!skip) cal.n++;
+  }
+  return cal.map[mon] || { idx: 0, w: 1, skip: false };
 }
-function weekIndex(iso = todayIso()) {
-  const mon = isoDate(mondayOf(parseDate(iso)));
-  const diff = Math.round((parseDate(mon) - parseDate(db.settings.startDate)) / 864e5);
-  if (diff < 0) return 0;
-  return Math.max(0, Math.floor(diff / 7) - skippedBefore(mon));
-}
-const planIndex = (iso = todayIso()) => Math.floor(weekIndex(iso) / WEEKS_PER_PLAN);
-const weekInPlan = (iso = todayIso()) => (weekIndex(iso) % WEEKS_PER_PLAN) + 1;
+const planWeekOf = (iso) => planWeek(isoDate(mondayOf(parseDate(iso))));
+const planIndex = (iso = todayIso()) => planWeekOf(iso).idx;
+const weekInPlan = (iso = todayIso()) => { const x = planWeekOf(iso); return Math.min(x.w, planWeeks(x.idx)); };
 // 1.ª segunda-feira do plano idx (saltando as semanas em pausa)
 function planStart(idx) {
+  const forced = (db.planStarts || {})[idx];
+  if (forced && planWeek(forced).idx === idx) return forced;
   let m = db.settings.startDate;
-  for (let k = 0; k < 3000; k++, m = addDays(m, 7)) if (!isSkippedWeek(m) && weekIndex(m) >= idx * WEEKS_PER_PLAN) return m;
+  for (let k = 0; k < 3000; k++, m = addDays(m, 7)) { const x = planWeek(m); if (!x.skip && x.idx >= idx) return m; }
   return m;
+}
+// Quantas semanas tem o plano: 4, ou as que couberem até à data escolhida para o plano seguinte
+function planWeeks(idx) {
+  const end = (db.planStarts || {})[idx + 1];
+  if (!end) return WEEKS_PER_PLAN;
+  let n = 0;
+  for (let m = planStart(idx); m < end; m = addDays(m, 7)) if (!planWeek(m).skip) n++;
+  return Math.max(1, n);
+}
+// Muda o início do plano idx (uma segunda-feira) ou, com null, volta às 4 semanas.
+// O histórico e os pesos não mudam; um plano ainda sem treinos é gerado de novo na altura.
+function setPlanStart(idx, mon) {
+  db.planStarts = { ...(db.planStarts || {}) };
+  if (mon) db.planStarts[idx] = mon; else delete db.planStarts[idx];
+  if (db.plans[idx] && !db.sessions.some((x) => x.plan === idx + 1)) delete db.plans[idx];
+  else if (db.plans[idx]) db.plans[idx].start = planStart(idx);
+  if (planStart(idx) > todayIso() && db.balanceSeen) delete db.balanceSeen[idx - 1];
+  save();
 }
 const planNames = (plan) => (plan ? Object.values(plan.days).flat().map((s) => s.name) : []);
 
@@ -890,9 +935,9 @@ function caliState(holder, key) {
 }
 const caliVals = (st) => st.sets.filter((x) => x.done).map((x) => num(x.v) ?? 0);
 
-function weeklyVolume(plan) {
+function weeklyVolume(plan, dows = [1, 2, 3, 4, 5]) {
   const v = Object.fromEntries(Object.keys(VOL_GROUPS).map((g) => [g, 0]));
-  for (const dow of [1, 2, 3, 4, 5]) {
+  for (const dow of dows) {
     for (const s of plan.days[dow] || []) {
       for (const [g, c] of Object.entries(exerciseVolume(s.name))) v[g] += c * (s.sets || 0);
     }
@@ -1667,6 +1712,29 @@ function refreshPlanRules(idx) {
 const draftStarted = (d) => (d.entries || []).some((e) => e.sets.some((s) => s.done));
 
 const isRestDay = (dow) => !TEMPLATES[dow];
+// Treino de uma data (1–5 = Upper…Legs; 6/0 = descanso): o escolhido em db.dayPlan ou o do dia da semana
+const weekdayOf = (iso) => parseDate(iso).getDay();
+const dowOf = (iso) => (db.dayPlan || {})[iso] ?? weekdayOf(iso);
+const trainedOn = (iso) => db.sessions.some((x) => x.date === iso);
+// Escolhe o treino de uma data. Se esse treino já estava noutro dia por fazer da mesma
+// semana (ou noutro dia também escolhido), os dois trocam; devolve a data com que trocou.
+function setDayType(iso, type) {
+  const old = dowOf(iso);
+  if (type === old) return null;
+  const plan = (db.dayPlan = { ...(db.dayPlan || {}) });
+  const week = (d) => isoDate(mondayOf(parseDate(d)));
+  let other = null;
+  if (!isRestDay(old) && !isRestDay(type) && !isOff(iso)) {
+    const days = Array.from({ length: 14 }, (_, k) => addDays(todayIso(), k));
+    other = days.find((d) => d !== iso && dowOf(d) === type && !isOff(d) && !trainedOn(d) && (week(d) === week(iso) || (plan[d] && plan[iso]))) || null;
+  }
+  const put = (d, t) => { if (isRestDay(t) || t === weekdayOf(d)) delete plan[d]; else plan[d] = t; };
+  put(iso, type);
+  if (other) put(other, old);
+  for (const k of Object.keys(db.drafts)) if (db.drafts[k].date === iso && db.drafts[k].dow !== type && !draftStarted(db.drafts[k])) delete db.drafts[k];
+  save();
+  return other;
+}
 // Treinos mudados só numa semana (dias sem ginásio, «juntar os dois»): ficam em db.overrides
 const ovKey = (iso, dow) => `${isoDate(mondayOf(parseDate(iso)))}|${dow}`;
 const overrideOf = (dow, iso = todayIso()) => (db.overrides || {})[ovKey(iso, dow)] || null;
@@ -1897,11 +1965,10 @@ function draftMods(draft, iso) {
 }
 
 // --- DIAS FALHADOS: no dia seguinte, ontem / hoje / juntar os dois (versão curta) ---
-// Treino de ontem que ficou por fazer (só de segunda a quinta; sexta → fim de semana é mobilidade)
+// Treino de ontem que ficou por fazer (de segunda a quinta, ou domingo se tinha um treino escolhido)
 function missedYesterday(iso = todayIso()) {
-  const dow = parseDate(iso).getDay(), y = dow - 1;
-  if (isRestDay(dow) || isRestDay(y) || y < 1) return null;
-  const yIso = addDays(iso, -1);
+  const yIso = addDays(iso, -1), y = dowOf(yIso);
+  if (isRestDay(weekdayOf(iso)) || isRestDay(y)) return null;
   if (isOff(yIso) || isOff(iso) || db.sessions.some((x) => x.date === yIso)) return null;
   if ((db.missedAsk || {})[iso]) return null;
   if (db.sessions.some((x) => x.date === iso) || Object.values(db.drafts).some((d) => d.date === iso && draftStarted(d))) return null;
@@ -1927,7 +1994,7 @@ function chooseMissed(choice, iso = todayIso()) {
   const m = missedYesterday(iso);
   db.missedAsk = { ...(db.missedAsk || {}), [iso]: choice };
   if (!m) return null;
-  const dow = parseDate(iso).getDay();
+  const dow = dowOf(iso);
   if (choice === 'juntar') {
     db.overrides[ovKey(iso, dow)] = { slots: combineDays(daySlots(m.dow, m.iso), daySlots(dow, iso)), why: 'juntar', from: m.dow };
     for (const k of Object.keys(db.drafts)) if (db.drafts[k].date === iso && db.drafts[k].dow === dow && !draftStarted(db.drafts[k])) delete db.drafts[k];
@@ -2199,6 +2266,19 @@ function setSessionBad(s, reasons) {
 
 // --- BALANÇO DO PLANO (4 semanas) ---
 function planRange(idx) { return { start: planStart(idx), end: planStart(idx + 1) }; }
+// Treinos previstos (tipo de dia) nas semanas do plano que contam: sem os dias sem ginásio.
+// Um treino marcado ao fim de semana só entra para compensar um dia sem ginásio (máx. 5 por semana).
+function plannedDows(start, until) {
+  const dows = [];
+  let weeks = 0;
+  for (let m = start; m < until; m = addDays(m, 7)) {
+    if (planWeek(m).skip) continue;
+    weeks++;
+    const days = [0, 1, 2, 3, 4, 5, 6].map((k) => addDays(m, k)).filter((d) => !isOff(d) && !isRestDay(dowOf(d)));
+    dows.push(...days.slice(0, 5).map(dowOf));
+  }
+  return { weeks: Math.max(1, weeks), dows };
+}
 function planBalance(idx) {
   const plan = db.plans[idx];
   if (!plan) return null;
@@ -2206,7 +2286,7 @@ function planBalance(idx) {
   const today = todayIso();
   const sessions = db.sessions.filter((x) => x.plan === idx + 1);
   const until = end <= today ? end : addDays(today, 1);
-  const weeks = Math.max(1, Math.min(WEEKS_PER_PLAN, Math.ceil(Math.round((parseDate(until) - parseDate(start)) / 864e5) / 7)));
+  const { weeks, dows } = plannedDows(start, until);
   // Exercícios: subi (quanto) / estagnei
   const byEx = {};
   for (const x of sessions) for (const e of x.entries) {
@@ -2221,14 +2301,14 @@ function planBalance(idx) {
     else flat.push({ name, w: b.w, times: list.length });
   }
   // Séries por músculo: feitas vs planeadas
-  const planned = weeklyVolume(plan);
+  const weekly = weeklyVolume(plan), planned = weeklyVolume(plan, dows);
   const done = Object.fromEntries(Object.keys(VOL_GROUPS).map((g) => [g, 0]));
   for (const x of sessions) for (const e of x.entries) for (const [g, c] of Object.entries(exerciseVolume(e.exercise))) done[g] += c * e.sets.length;
   for (const x of sessions) for (const k of x.cali || []) if (CALI_BY[k.key]) for (const [g, c] of Object.entries(caliCredit(CALI_BY[k.key]))) done[g] += c * k.sets.length;
-  const muscles = Object.keys(VOL_GROUPS).map((g) => ({ g, done: Math.round(done[g] * 10) / 10, planned: Math.round(planned[g] * weeks * 10) / 10, perWeek: Math.round((done[g] / weeks) * 10) / 10 }));
+  const muscles = Object.keys(VOL_GROUPS).map((g) => ({ g, done: Math.round(done[g] * 10) / 10, planned: Math.round(planned[g] * 10) / 10,
+    perWeek: Math.round((planned[g] ? (done[g] * weekly[g]) / planned[g] : done[g] / weeks) * 10) / 10 })); // por semana completa (os dias sem ginásio não baixam a média)
   // Treinos feitos vs planeados (sem os dias sem ginásio)
-  const offIn = (db.off || []).filter((d) => d >= start && d < until && !isRestDay(parseDate(d).getDay())).length;
-  const workouts = { done: sessions.length, planned: Math.max(0, weeks * 5 - offIn), home: (db.homeLog || []).filter((x) => x.date >= start && x.date < until).length };
+  const workouts = { done: sessions.length, planned: dows.length, home: (db.homeLog || []).filter((x) => x.date >= start && x.date < until).length };
   // Dias maus: quantos e porquê
   const badList = sessions.filter((x) => x.bad);
   const why = {};
@@ -2549,7 +2629,12 @@ function autoFinishOldDrafts() {
 // ---------------------------------------------------------------------
 // 5. Interface: estado, toast, cabeçalho
 // ---------------------------------------------------------------------
-const ui = { tab: 'treino', dow: agora().getDay(), progExercise: null, progMetric: 'peso', flip: {} };
+// ui.dow = tipo de treino à vista (1–5; 6/0 = descanso); ui.sel diz em que dia da semana está
+// (o domingo pode ter um Push). Sem ui.sel para esse treino, é o dia normal dele.
+const ui = { tab: 'treino', dow: dowOf(todayIso()), sel: null, progExercise: null, progMetric: 'peso', flip: {} };
+function selectDay(day, dow = dowOf(dateOfDow(day))) { ui.sel = { day, dow }; ui.dow = dow; }
+const selectToday = () => selectDay(agora().getDay());
+const selDay = () => (ui.sel && ui.sel.dow === ui.dow ? ui.sel.day : ui.dow);
 const $ = (sel) => document.querySelector(sel);
 
 function toast(msg) {
@@ -2566,8 +2651,8 @@ function setHeader(title, sub, showPlan = true) {
   const idx = planIndex(), w = weekInPlan();
   const next = planStart(idx + 1);
   const streak = weekStreak();
-  pi.innerHTML = `<span class="hl">Plano ${idx + 1} · Semana ${w} de ${WEEKS_PER_PLAN}</span>
-    <span>${w === WEEKS_PER_PLAN ? 'Plano novo na segunda' : 'Novo plano a ' + fmtDate(next)}</span>
+  pi.innerHTML = `<span class="hl">Plano ${idx + 1} · Semana ${w} de ${planWeeks(idx)}</span>
+    <span>${next === addDays(isoDate(mondayOf(agora())), 7) ? 'Plano novo na segunda' : 'Novo plano a ' + fmtDate(next)}</span>
     ${streak ? `<span>🔥 ${streak} ${streak === 1 ? 'semana seguida' : 'semanas seguidas'}</span>` : ''}`;
 }
 
@@ -2644,7 +2729,7 @@ function estimateMinutes(slots) {
 // SEPARADOR "TREINO"
 // =====================================================================
 // Avisos no topo do Treino: semana leve, balanço do plano e treino de ontem por fazer
-function planBanners(dow, todayDow) {
+function planBanners(isToday) {
   const out = [];
   if (isDeload()) {
     out.push(`<div class="card plan-banner"><b>🌿 Semana leve</b> até ${fmtDate(db.deload.end, true)}: menos 1 série por exercício e pesos −10%.
@@ -2656,8 +2741,8 @@ function planBanners(dow, todayDow) {
   const bi = balanceDue();
   if (bi !== null) out.push(`<div class="card plan-banner"><b>📊 Balanço do plano ${bi + 1}</b>: o que subiu, o que estagnou e o que muda no próximo plano.
       <div class="row" style="margin-top:8px"><button class="btn btn-sm btn-primary" data-action="balance" data-idx="${bi}">Ver balanço</button></div></div>`);
-  const m = dow === todayDow ? missedYesterday() : null;
-  if (m) out.push(`<div class="card plan-banner"><b>Ontem (${DIAS[m.dow]} · ${DAY_NAMES[m.dow]}) ficou por fazer.</b> O que fazes hoje?
+  const m = isToday ? missedYesterday() : null;
+  if (m) out.push(`<div class="card plan-banner"><b>Ontem (${DIAS[weekdayOf(m.iso)]} · ${DAY_NAMES[m.dow]}) ficou por fazer.</b> O que fazes hoje?
       <div class="day-grid" style="margin-top:8px">
         <button class="btn btn-sm" data-action="missed" data-c="ontem">Treino de ontem</button>
         <button class="btn btn-sm" data-action="missed" data-c="hoje">Treino de hoje</button>
@@ -2668,14 +2753,14 @@ function planBanners(dow, todayDow) {
 // Balanço a mostrar: o plano acabou (ou está na última semana, de sexta em diante) e ainda não foi visto
 function balanceDue() {
   const idx = planIndex(), w = weekInPlan(), wd = agora().getDay();
-  if (w === WEEKS_PER_PLAN && (wd >= 5 || wd === 0) && !db.balanceSeen[idx] && db.sessions.some((x) => x.plan === idx + 1)) return idx;
+  if (w === planWeeks(idx) && (wd >= 5 || wd === 0) && !db.balanceSeen[idx] && db.sessions.some((x) => x.plan === idx + 1)) return idx;
   if (idx > 0 && !db.balanceSeen[idx - 1] && db.sessions.some((x) => x.plan === idx)) return idx - 1;
   return null;
 }
 function overrideNote(dow, iso) {
   const o = overrideOf(dow, iso);
   if (!o) return '';
-  if (o.why === 'juntar') return `<div class="hint hint-ctx">Versão curta de ${DIAS[o.from]} + ${DIAS[dow]} (os exercícios principais dos dois, menos 1 série). <button class="link" data-action="unjoin">Desfazer</button></div>`;
+  if (o.why === 'juntar') return `<div class="hint hint-ctx">Versão curta de ${DAY_NAMES[o.from]} + ${DAY_NAMES[dow]} (os exercícios principais dos dois, menos 1 série). <button class="link" data-action="unjoin">Desfazer</button></div>`;
   return `<div class="hint hint-ctx">Semana reorganizada (dia sem ginásio): entra ${o.added.map((a) => `${esc(a.name)} (de ${DIAS[a.from]})`).join(', ')}.</div>`;
 }
 // Período sem ginásio em texto: «20 dez → 27 dez (8 dias)»
@@ -2722,13 +2807,38 @@ function homeCard(dow, iso) {
       <div class="routine-txt"><b>${esc(m.name)}</b> <span class="dose">${esc(m.dose)}</span><p>${esc(m.desc)}</p></div></div>`).join('');
   const blocks = keys.map((k) => homeBlock(k, homeState(iso, dow, k), iso)).join('');
   return `<div class="card home-card"><div class="row"><h2 style="margin:0">🏠 Treino em casa · ${esc(DAY_NAMES[dow])}</h2><span class="spacer"></span><span class="tag">≈${homeMinutes(dow)} min</span></div>
-      <div class="today-card" style="margin-top:8px">${bodySvg(prim, sec)}<div><p class="small" style="margin:0">Dia sem ginásio: treino só com o peso do corpo e coisas de casa (cadeiras, mesa robusta, porta, toalha, mochila com livros, cama, degrau). Descanso ~${HOME_REST} s entre séries.</p>
+      <div class="today-card" style="margin-top:8px">${bodySvg(prim, sec)}<div><p class="small" style="margin:0">Dia sem ginásio: treino em casa <b>opcional</b>, só com o peso do corpo e coisas de casa (cadeiras, mesa robusta, porta, toalha, mochila com livros, cama, degrau). Descanso ~${HOME_REST} s entre séries.</p>
       <p class="small muted" style="margin:6px 0 0">Cada exercício tem a sua meta. Todas as séries na meta → da próxima vez a meta sobe; no máximo do nível passas para uma variante mais difícil ou mais lenta. Não mexe nos pesos do ginásio.</p></div></div>
       ${runTxt}${back}</div>
     <div class="card routine-card"><div class="row"><h2 style="margin:0">Aquecimento</h2><span class="spacer"></span><span class="tag">~3 min · sem material</span></div>${warm}</div>
     ${blocks}
     <button class="btn btn-primary btn-block" data-action="home-finish" data-iso="${iso}">Terminar treino em casa</button>
     <p class="small muted" style="text-align:center">A rotina da noite é a mesma de sempre (separador Noite).</p>`;
+}
+// Escolher o treino de uma data (fim de semana, ou dia com treino trocado)
+const dayTypeButtons = (iso, dow) => [1, 2, 3, 4, 5].map((t) =>
+  `<button class="btn btn-sm ${t === dow ? 'btn-primary' : ''}" data-action="day-type" data-iso="${iso}" data-t="${t}" aria-pressed="${t === dow}">${DAY_NAMES[t]}</button>`).join('');
+function dayPicker(iso, dow) {
+  const wd = weekdayOf(iso), today = iso === todayIso();
+  if (iso < todayIso() || !(isRestDay(wd) || (db.dayPlan || {})[iso])) return '';
+  if (trainedOn(iso) || homeStarted(iso) || homeDone(iso) || (today && Object.values(db.drafts).some((d) => d.date === iso && draftStarted(d)))) return '';
+  return `<div class="card day-picker"><b>Treino de ${today ? 'hoje' : DIAS[wd].toLowerCase()}: ${DAY_NAMES[dow]}</b> <span class="small muted">Podes trocar:</span>
+    <div class="row day-types">${dayTypeButtons(iso, dow)}<button class="btn btn-sm btn-ghost" data-action="day-type" data-iso="${iso}" data-t="${wd}">${isRestDay(wd) ? 'Descanso' : 'Treino normal'}</button></div></div>`;
+}
+// Próximos 8 dias, com o treino de cada um (dá para trocar)
+function nextDaysCard() {
+  const next = planStart(planIndex() + 1);
+  const rows = Array.from({ length: 8 }, (_, k) => addDays(todayIso(), k)).map((d) => {
+    const ses = db.sessions.filter((x) => x.date === d), rest = isRestDay(weekdayOf(d)), cur = dowOf(d);
+    const opts = [...(rest ? [weekdayOf(d)] : []), 1, 2, 3, 4, 5];
+    const going = Object.values(db.drafts).find((x) => x.date === d && draftStarted(x)); // já começado: não troca
+    return `<div class="next-day"><span>${fmtDate(d, true)}</span>
+      ${ses.length ? `<b>${ses.map((x) => esc(x.dayName || DAY_NAMES[x.dow])).join(' + ')} ✓</b>` : going ? `<b>${DAY_NAMES[going.dow]} (a meio)</b>`
+        : `<select data-daytype="${d}" aria-label="Treino de ${fmtDate(d, true)}">${opts.map((t) => `<option value="${t}" ${t === cur ? 'selected' : ''}>${DAY_NAMES[t]}</option>`).join('')}</select>`}
+      ${isOff(d) ? '<span class="tag">Sem ginásio</span>' : ''}${d === next ? `<span class="tag">Começa o plano ${planIndex() + 2}</span>` : ''}</div>`;
+  }).join('');
+  return `<div class="card" data-next-days><h2>Próximos dias</h2>
+    <p class="small muted" style="margin-top:0">Podes trocar o treino de cada dia. Se esse treino já estava noutro dia da semana, os dois trocam entre si. Nos dias sem ginásio, o treino em casa é opcional.</p>${rows}</div>`;
 }
 // «Mantive a postura»: só aparece nos níveis que a pedem (L-sit)
 function postureRow(lvl, st, action, data) {
@@ -2805,33 +2915,37 @@ function checkinCard(draft) {
 function renderTreino() {
   const iso = todayIso();
   const todayDow = agora().getDay();
-  const dow = ui.dow;
+  const dow = ui.dow, day = selDay(), isToday = day === todayDow, dayIso = dateOfDow(day);
   const view = $('#view-treino');
   const name = DAY_NAMES[dow] || 'Descanso';
 
-  setHeader(dow === todayDow ? `Hoje · ${name}` : `${DIAS[dow]} · ${name}`, `${DIAS[todayDow]}, ${fmtDate(iso)}`);
+  setHeader(isToday ? `Hoje · ${name}` : `${DIAS[day]} · ${name}`, `${DIAS[todayDow]}, ${fmtDate(iso)}`);
 
   const chips = ORDEM_DIAS.map((d) => {
-    const cls = ['chip', d === dow && 'active', d === todayDow && 'today', isRestDay(d) && 'rest'].filter(Boolean).join(' ');
-    return `<button class="${cls}" data-action="pick-day" data-dow="${d}">${DIAS_CURTOS[d]}${DAY_NAMES[d] ? ' · ' + (WEEKEND.includes(d) ? 'Desc.' : DAY_NAMES[d]) : ''}</button>`;
+    const date = dateOfDow(d), t = dowOf(date);
+    const cls = ['chip', d === day && 'active', d === todayDow && 'today', isRestDay(t) && 'rest'].filter(Boolean).join(' ');
+    return `<button class="${cls}" data-action="pick-day" data-dow="${d}">${DIAS_CURTOS[d]}${' · ' + (isRestDay(t) ? 'Desc.' : DAY_NAMES[t])}${isOff(date) ? ' 🏠' : ''}</button>`;
   }).join('');
 
+  // Treinos propostos ou trocados nos próximos dias: mostra-os também aqui
+  const upcoming = Object.keys(db.dayPlan || {}).some((d) => d > iso) ? nextDaysCard() : '';
   if (isRestDay(dow)) {
-    const options = [1, 2, 3, 4, 5].map((d) => `<button class="btn" data-action="pick-day" data-dow="${d}">${DIAS_CURTOS[d]} · ${DAY_NAMES[d]}</button>`).join('');
+    const off = isOff(dayIso), when = isToday ? 'hoje' : `no ${DIAS[day].toLowerCase()}`;
     view.innerHTML = `<div class="chips">${chips}</div>
-      <div class="card rest-box"><div class="big">🌸</div><h2>Dia de descanso</h2>
+      <div class="card rest-box"><div class="big">🌸</div><h2>Dia de descanso${off ? ' · sem ginásio' : ''}</h2>
         <p class="muted">Os músculos crescem enquanto recuperam. Aproveita.</p>
-        <p class="small muted">Queres treinar na mesma? Escolhe um treino:</p>
-        <div class="day-grid">${options}</div></div>
+        ${dayIso < iso ? '' : `<p class="small muted">${off ? `Se te apetecer treinar em casa ${when} (opcional), escolhe:` : `Queres treinar ${when}? Escolhe o treino do plano:`}</p>
+        <div class="row day-types">${dayTypeButtons(dayIso, dow)}</div>
+        ${off ? `<div class="row day-types" style="margin-top:8px"><button class="btn btn-sm btn-ghost" data-action="off-day" data-iso="${dayIso}">Afinal há ginásio</button></div>` : ''}`}</div>
+      ${upcoming}
       <button class="btn btn-block" data-tab="noite">🌙 Rotina da noite</button>`;
     return;
   }
 
-  const dayIso = dateOfDow(dow);
-  const banners = planBanners(dow, todayDow);
+  const banners = planBanners(isToday && dow === dowOf(iso)) + dayPicker(dayIso, dow);
   if (isOff(dayIso)) {
-    setHeader(`${dow === todayDow ? 'Hoje' : DIAS[dow]} · Treino em casa`, `${DIAS[todayDow]}, ${fmtDate(iso)}`);
-    view.innerHTML = `<div class="chips">${chips}</div>${banners}${homeCard(dow, dayIso)}`; return;
+    setHeader(`${isToday ? 'Hoje' : DIAS[day]} · Treino em casa`, `${DIAS[todayDow]}, ${fmtDate(iso)}`);
+    view.innerHTML = `<div class="chips">${chips}</div>${banners}${homeCard(dow, dayIso)}${upcoming}`; return;
   }
   const slots = daySlots(dow, iso);
   const { prim, sec } = dayMuscles(slots);
@@ -2854,7 +2968,7 @@ function renderTreino() {
   if (doneToday && !db.drafts[draftKey(iso, dow)]) {
     view.innerHTML = `<div class="chips">${chips}</div>${banners}${summaryCard(doneToday)}
       <button class="btn btn-primary btn-block" data-action="summary">📋 Resumo do dia</button>
-      <button class="btn btn-block" data-action="redo">Registar este treino outra vez</button>`;
+      <button class="btn btn-block" data-action="redo">Registar este treino outra vez</button>${upcoming}`;
     return;
   }
 
@@ -2870,9 +2984,10 @@ function renderTreino() {
     ${CARDIO_DAYS.includes(dow) ? cardioCard(draft) : ''}
     <button class="btn btn-primary btn-block" data-action="finish">Terminar treino</button>
     ${draftStarted(draft) ? '' : `<div class="card off-ask"><b>Sem ginásio?</b> <span class="small muted">Férias, viagem, ginásio fechado: nesses dias há um treino em casa, sem material.</span>
-      <div class="row" style="margin-top:8px;flex-wrap:wrap"><button class="btn btn-sm" data-action="off-day" data-iso="${dayIso}">🏠 Sem ginásio ${dow === todayDow ? 'hoje' : `na ${DIAS[dow].toLowerCase()}`}</button>
+      <div class="row" style="margin-top:8px;flex-wrap:wrap"><button class="btn btn-sm" data-action="off-day" data-iso="${dayIso}">🏠 Sem ginásio ${isToday ? 'hoje' : `${isRestDay(day) ? 'no' : 'na'} ${DIAS[day].toLowerCase()}`}</button>
       <button class="btn btn-sm btn-ghost" data-action="off-range-open">🧳 Vários dias…</button></div>
       ${ui.offRange ? offRangeForm(dayIso, 'offd') : ''}</div>`}
+    ${upcoming}
     <p class="small muted" style="text-align:center">Tudo o que escreves fica guardado automaticamente.</p>`;
 }
 
@@ -2909,7 +3024,7 @@ function pickNight(day, avoid = new Set(), gym = new Set()) {
 function gymRoutineNames(iso) {
   const names = new Set();
   const dows = new Set();
-  const wd = parseDate(iso).getDay();
+  const wd = dowOf(iso);
   if (!isRestDay(wd) && !(db.off || []).includes(iso)) dows.add(wd);
   for (const d of Object.values(db.drafts || {})) if (d.date === iso && draftStarted(d)) dows.add(d.dow);
   for (const s of db.sessions || []) if (s.date === iso) {
@@ -3582,9 +3697,13 @@ function renderPlano() {
   view.innerHTML = `
     <div class="card">
       <h2>Plano ${idx + 1}</h2>
-      <p class="small muted" style="margin-top:0">De ${fmtDate(plan.start)} a ${fmtDate(addDays(plan.start, WEEKS_PER_PLAN * 7 - 1))}. A cada 4 semanas é gerado um plano novo, sem repetir os exercícios do anterior. Os pesos de cada exercício ficam guardados para quando ele voltar.</p>
+      <p class="small muted" style="margin-top:0">De ${fmtDate(planStart(idx))} a ${fmtDate(addDays(planStart(idx + 1), -1))}. A cada 4 semanas é gerado um plano novo, sem repetir os exercícios do anterior. Os pesos de cada exercício ficam guardados para quando ele voltar.</p>
       <button class="btn btn-soft" data-action="regen">↻ Gerar outro plano</button>
+      <div class="next-plan"><label class="field" for="next-plan">Início do plano ${idx + 2} (segunda-feira)</label>
+        <div class="row"><input type="date" id="next-plan" value="${planStart(idx + 1)}" min="${addDays(isoDate(mondayOf(agora())), 7)}"><button class="btn btn-sm btn-primary" data-action="next-plan">Mudar</button></div>
+        <p class="small muted">O plano ${idx + 1} dura até ao domingo anterior. O histórico e os pesos ficam iguais.${(db.planStarts || {})[idx + 1] ? ' <button class="link" data-action="next-plan-auto">Voltar às 4 semanas</button>' : ''}</p></div>
     </div>
+    ${nextDaysCard()}
     ${days}
     <div class="card">
       <h2>Definições</h2>
@@ -3709,7 +3828,7 @@ function plateBreakdown(total, bar) {
 const setStr = (x) => `${fmtKg(x.w)}×${x.r}${hasRir(x.rir) ? ` @${rirStr(x.rir)}` : ''}`;
 function daySummary(dow, iso = todayIso()) {
   const plan = getPlan(planIndex(iso));
-  const head = { day: DIAS[dow], name: DAY_NAMES[dow], date: fmtDate(iso), plan: plan.n, week: weekInPlan(iso) };
+  const head = { day: DIAS[trainedOn(iso) || dowOf(iso) === dow ? weekdayOf(iso) : dow], name: DAY_NAMES[dow], date: fmtDate(iso), plan: plan.n, week: weekInPlan(iso) };
   const done = db.sessions.find((x) => x.date === iso && x.dow === dow);
   if (done && !db.drafts[draftKey(iso, dow)]) {
     const rows = done.entries.map((e) => ({
@@ -3864,6 +3983,14 @@ document.querySelector('.tabbar').addEventListener('click', (ev) => {
   ui.tab = b.dataset.tab; render(); window.scrollTo(0, 0);
 });
 
+// Troca o treino de uma data (botões do Treino e lista «Próximos dias»)
+function changeDayType(iso, type) {
+  const other = setDayType(iso, type);
+  if (ui.tab === 'treino' && dateOfDow(weekdayOf(iso)) === iso && selDay() === weekdayOf(iso)) selectDay(weekdayOf(iso));
+  else selectToday();
+  render();
+  toast(other ? `Trocados: ${fmtDate(iso, true)} ${DAY_NAMES[type]}, ${fmtDate(other, true)} ${DAY_NAMES[dowOf(other)]}` : `${fmtDate(iso, true)}: ${DAY_NAMES[type]}`);
+}
 const main = document.querySelector('main');
 main.addEventListener('click', (ev) => {
   const tabBtn = ev.target.closest('button[data-tab]');
@@ -3871,7 +3998,25 @@ main.addEventListener('click', (ev) => {
   const el = ev.target.closest('[data-action]'); if (!el) return;
   const a = el.dataset.action, iso = todayIso();
 
-  if (a === 'pick-day') { ui.dow = Number(el.dataset.dow); render(); window.scrollTo(0, 0); }
+  if (a === 'pick-day') { selectDay(Number(el.dataset.dow)); render(); window.scrollTo(0, 0); }
+  if (a === 'day-type') { changeDayType(el.dataset.iso, Number(el.dataset.t)); window.scrollTo(0, 0); return; }
+  if (a === 'next-plan') {
+    const v = $('#next-plan').value, idx = planIndex();
+    if (!v) return toast('Escolhe uma data');
+    const mon = isoDate(mondayOf(parseDate(v)));
+    if (mon <= todayIso()) return toast('Tem de ser a partir da próxima segunda-feira');
+    setPlanStart(idx + 1, mon); render();
+    toast(`Plano ${idx + 2} começa a ${fmtDate(mon, true)}`); return;
+  }
+  if (a === 'next-plan-auto') {
+    const idx = planIndex(), chosen = db.planStarts[idx + 1];
+    setPlanStart(idx + 1, null);
+    if (planIndex() !== idx) { // as 4 semanas já passaram: mudava de plano já hoje, a meio da semana
+      setPlanStart(idx + 1, chosen);
+      return toast('As 4 semanas já passaram: escolhe antes uma data');
+    }
+    render(); toast(`Plano ${idx + 2} começa a ${fmtDate(planStart(idx + 1), true)}`); return;
+  }
 
   if (a === 'toggle-set') {
     unlockAudio();
@@ -3952,9 +4097,9 @@ main.addEventListener('click', (ev) => {
   }
   if (a === 'missed') {
     const c = el.dataset.c, m = chooseMissed(c);
-    if (c === 'ontem' && m) ui.dow = m.dow;
+    if (c === 'ontem' && m) selectDay(agora().getDay(), m.dow);
     render(); window.scrollTo(0, 0);
-    toast(c === 'juntar' ? 'Versão curta dos dois treinos ✨' : c === 'ontem' ? `Treino de ${DIAS[m ? m.dow : ui.dow].toLowerCase()}` : 'Treino de hoje');
+    toast(c === 'juntar' ? 'Versão curta dos dois treinos ✨' : c === 'ontem' ? `Treino de ontem: ${DAY_NAMES[m ? m.dow : ui.dow]}` : 'Treino de hoje');
     return;
   }
   if (a === 'unjoin') { delete db.overrides[ovKey(iso, ui.dow)]; for (const k of Object.keys(db.drafts)) if (db.drafts[k].date === iso && db.drafts[k].dow === ui.dow && !draftStarted(db.drafts[k])) delete db.drafts[k]; save(); render(); return; }
@@ -4320,9 +4465,14 @@ main.addEventListener('change', (ev) => {
     return;
   }
 
+  if (el.dataset.daytype) { changeDayType(el.dataset.daytype, Number(el.value)); return; }
+
   if (el.dataset.setting) {
     const k = el.dataset.setting;
-    if (k === 'startDate') { if (el.value) db.settings.startDate = isoDate(mondayOf(parseDate(el.value))); db.drafts = {}; }
+    if (k === 'startDate') { if (el.value) {
+      db.settings.startDate = isoDate(mondayOf(parseDate(el.value)));
+      for (const i of Object.keys(db.planStarts || {})) if (db.planStarts[i] <= db.settings.startDate) delete db.planStarts[i];
+    } db.drafts = {}; }
     else if (k === 'sound') db.settings.sound = el.checked;
     else if (k === 'ankles') db.settings.ankles = el.value.trim() === '' ? null : parseAnkles(el.value);
     else if (k.startsWith('rest.')) db.settings.rest[k.slice(5)] = Math.max(10, parseInt(el.value, 10) || 60);
@@ -4396,10 +4546,11 @@ async function exportBackup() {
 // Substitui os dados pelos do backup. Se alguma coisa falhar, ficam os que cá estavam.
 function importData(data) {
   const before = db;
-  const reset = () => { weeksCache = { key: '', set: new Set(), skip: {} }; offLongCache = { key: null, set: new Set() }; };
+  const reset = () => { weeksCache = { key: '', set: new Set(), cal: null }; offLongCache = { key: null, set: new Set() }; };
   try {
     db = upgradeData(data); reset(); stopTimer();
     Object.assign(ui, { progExercise: null, badPick: null, histOpen: null, offRange: false });
+    selectToday();
     autoFinishOldDrafts();
     render(); save();
     return true;
@@ -4425,6 +4576,7 @@ $('#ficheiro-import').addEventListener('change', async (ev) => {
 // Arranque
 // ---------------------------------------------------------------------
 autoFinishOldDrafts();
+selectToday();
 render();
 if (db.migratedFromV1 === todayIso() && !sessionStorage.getItem('migr')) {
   sessionStorage.setItem('migr', '1');
@@ -4435,7 +4587,7 @@ let lastDay = todayIso();
 document.addEventListener('visibilitychange', () => {
   if (document.visibilityState !== 'visible') return;
   if (timer.iv) tickTimer();
-  if (todayIso() !== lastDay) { lastDay = todayIso(); ui.dow = agora().getDay(); autoFinishOldDrafts(); render(); }
+  if (todayIso() !== lastDay) { lastDay = todayIso(); selectToday(); autoFinishOldDrafts(); render(); }
 });
 if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
 if ('serviceWorker' in navigator) {
