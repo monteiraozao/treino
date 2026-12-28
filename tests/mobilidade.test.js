@@ -12,6 +12,7 @@ const APP = 'file://' + path.resolve(__dirname, '..', 'index.html');
   try {
     const page = await browser.newPage({ viewport: { width: 390, height: 844 } });
     page.on('pageerror', (e) => errors.push(e.message));
+    await page.clock.setFixedTime(new Date('2026-12-16T10:00:00')); // quarta: à segunda, a noite marcada mais abaixo caía no próprio dia
     await page.goto(APP);
     const r = await page.evaluate(() => {
       const BAD_POSTURE = ['Abraço às costas', 'Postura da criança', 'Joelhos ao peito', 'Isquiotibiais sentado', 'Thread the needle', 'Ombro com braço cruzado', 'Borboleta'];

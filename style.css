@@ -424,3 +424,4 @@ details.hist-bad summary b { color: var(--muted); }
 .next-plan label.field { margin-bottom: 5px; }
 .next-plan input { flex: 1 1 150px; width: auto; }
 .next-plan p { margin: 6px 0 0; }
+.day-picker summary { cursor: pointer; font-weight: 600; }
