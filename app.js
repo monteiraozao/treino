@@ -93,13 +93,14 @@ const TEMPLATES = {
     T('volume', ['calves'], 3, [12, 15]),
     T('volume', ['lowerback'], 2, [12, 15]), // 45° hyperextension só com peso do corpo, controlada
   ],
-  3: [ // Push — 14 séries + dips na barra (3, calistenia antes do treino) = 17.
-       // Press de peito de força (ângulo oposto ao de segunda), fly com o ângulo
-       // oposto ao do press, ombro lateral e tríceps acima da cabeça. O tríceps
-       // de empurrar para baixo saiu: os dips na barra fazem esse papel. SEM press de ombros.
+  3: [ // Push — 14 séries + dips na barra (3, logo a seguir ao press) = 17.
+       // Press de peito de força (ângulo oposto ao de segunda), dips na barra (calistenia,
+       // a 2.ª pressão do dia), fly com o ângulo oposto ao do press, ombro lateral (nunca
+       // mais de 3 séries) e tríceps acima da cabeça. O tríceps de empurrar para baixo
+       // saiu: os dips fazem esse papel. SEM press de ombros.
     T('forca', ['press_heavy'], 4, [5, 8]),
-    T('hiper', ['chest_iso'], 3, [10, 15]),
-    T('volume', ['lateral'], 4, [12, 20]),
+    T('hiper', ['chest_iso'], 4, [10, 15]),
+    T('volume', ['lateral'], 3, [12, 20]),
     T('volume', ['tri_overhead'], 3, [10, 15]),
   ],
   4: [ // Pull — 16 séries + muscle-up a puxar (3, calistenia antes do treino) = 19.
@@ -538,7 +539,7 @@ const planNames = (plan) => (plan ? Object.values(plan.days).flat().map((s) => s
 //     movimento pesado 2 vezes (ex. 2 supinos pesados).
 // Se o plano gerado falhar, é gerado de novo.
 // ---------------------------------------------------------------------
-const RULES_VERSION = 17; // sobe quando as regras mudam: o plano atual é refeito
+const RULES_VERSION = 18; // sobe quando as regras mudam: o plano atual é refeito
 const LEG_PATTERNS = ['squat', 'hinge'];
 const PATTERN_PT = { squat: 'agachamento', hinge: 'peso morto', hpress: 'supino', vpress: 'press de ombros', row: 'remada', vpull: 'puxada' };
 const DAY_PATTERN = { 2: 'ham', 5: 'squat' }; // principal obrigatório: terça leg curl/pull-through, sexta agachamento
@@ -616,8 +617,8 @@ function dayProblems(dow, slots) {
 
 // ---------------------------------------------------------------------
 // EQUILÍBRIO DOS TREINOS DE TRONCO + séries por treino
-//   Push (quarta): máx. 2 pressões compostas; ≥1 isolamento de peito;
-//     ≥1 lateral de ombro; tríceps = 1 isolamento de ≤3 séries ou 2 de 2.
+//   Push (quarta): 2 pressões compostas (o press de peito e, logo a seguir, os dips
+//     na barra da calistenia); ≥1 isolamento de peito; ≥1 lateral de ombro (até 3 séries); tríceps = 1 isolamento de ≤3 séries ou 2 de 2.
 //   Pull (quinta): máx. 2 puxadas/remadas compostas; ≥1 deltoide
 //     posterior; máx. 2 exercícios de bíceps.
 //   Upper (segunda): 1.º uma pressão de força, 2.º uma puxada VERTICAL de
@@ -632,6 +633,7 @@ function dayProblems(dow, slots) {
 //   Todos: 15–18 séries por treino.
 // ---------------------------------------------------------------------
 const MIN_SETS = 15, MAX_SETS = 18;
+const MAX_LATERAL = 3; // ombro lateral: no máximo 3 séries por exercício (2026-12-28, pedido do Monteiro)
 
 // "Família" do movimento: 2 exercícios da mesma família no mesmo dia são
 // 2 variações do mesmo movimento (ex. Leg Extension + Single-Leg Leg Extension).
@@ -734,6 +736,7 @@ function setsArmsChestProblems(dow, slots) {
     if (!s.sets) return;
     if (s.role !== 'volume' && s.sets < 3) errs.push(`${s.name}: ${ROLES[s.role] ? ROLES[s.role].label.toLowerCase() : s.role} com menos de 3 séries`);
     if (s.sets < 2) errs.push(`${s.name}: menos de 2 séries`);
+    if (isLateral(exOf(s)) && s.sets > MAX_LATERAL) errs.push(`${s.name}: ombro lateral com no máximo ${MAX_LATERAL} séries`);
     if (s.sets === 2 && slots.slice(j + 1).some((x) => x.role !== 'volume')) errs.push(`${s.name}: 2 séries só em exercícios de volume no fim`);
   });
   if (slots.filter((s) => s.sets === 2).length > 2) errs.push('demasiados exercícios de 2 séries (prefere 3 séries)');
@@ -770,9 +773,10 @@ function balanceProblems(dow, slots) {
   const exs = slots.map(exOf);
   const count = (f) => exs.filter(f).length;
   const total = slots.reduce((t, s) => t + (s.sets || 0), 0);
-  // Calistenia antes do treino conta para o mínimo (o máximo é só do treino de ginásio)
-  const cali = caliSetsOf(dow);
-  if (slots.every((s) => s.sets) && (total + cali < MIN_SETS || total > MAX_SETS)) errs.push(`tem ${total}${cali ? ` + ${cali} de calistenia` : ''} séries (tem de ficar entre ${MIN_SETS} e ${MAX_SETS})`);
+  // A calistenia conta para o mínimo; para o máximo só a que faz de exercício do treino
+  // (os dips na barra, 2.ª pressão do Push)
+  const cali = caliSetsOf(dow), inside = caliOfDayAt(dow, 'press').reduce((t, c) => t + caliLvl(c.key).sets, 0);
+  if (slots.every((s) => s.sets) && (total + cali < MIN_SETS || total + inside > MAX_SETS)) errs.push(`tem ${total}${cali ? ` + ${cali} de calistenia` : ''} séries (tem de ficar entre ${MIN_SETS} e ${MAX_SETS})`);
   if (dow === 2 || dow === 5) return errs;
   // Tríceps e bíceps (em todos os dias de tronco)
   const tri = slots.filter((s) => isTricepsIso(exOf(s)));
@@ -789,7 +793,7 @@ function balanceProblems(dow, slots) {
   if (count(isBiceps) > 2) errs.push('mais de 2 exercícios de bíceps');
   if (dow === 3) {
     if (!exs[0] || (exs[0].muscles || [])[0] !== 'chest' || exs[0].type !== 'Composto' || slots[0].role !== 'forca') errs.push('o 1.º exercício tem de ser um press de peito de força');
-    if (count(isPressComp) > 1) errs.push('só 1 pressão composta no Push');
+    if (count(isPressComp) > 1) errs.push('só 1 press composto no Push: a 2.ª pressão são os dips na barra');
     if (shoulderPress.length) errs.push('sem press de ombros no Push');
     if (!count(isChestIso)) errs.push('falta um isolamento de peito');
     if (!count(isLateral)) errs.push('falta um exercício de ombro lateral');
@@ -848,8 +852,8 @@ function exerciseVolume(name) {
   return credit;
 }
 // ---------------------------------------------------------------------
-// CALISTENIA (CALI em extras.js): progressões por níveis feitas antes do
-// treino principal (ginásio) ou ao fim de semana em casa (pino).
+// CALISTENIA (CALI em extras.js): progressões por níveis feitas antes, a meio ou
+// no fim do treino (ginásio) ou ao fim de semana em casa (pino).
 //   db.cali[key]    = nível atual (índice)
 //   db.caliLog[key] = [{ date, level, sets: [reps ou s], met, posture }]
 // Meta cumprida = todas as séries com reps/tempo ≥ meta. 2 sessões
@@ -858,7 +862,8 @@ function exerciseVolume(name) {
 // ---------------------------------------------------------------------
 const CALI_BY = Object.fromEntries(CALI.map((c) => [c.key, c]));
 function caliOfDay(dow) { return CALI.filter((c) => c.gym && c.days.includes(dow)); }
-// Onde fica no treino: 'start' (logo depois do aquecimento) ou 'end' (depois do último exercício)
+// Onde fica no treino: 'start' (logo depois do aquecimento), 'press' (logo a seguir ao 1.º
+// press de peito: os dips na barra, 2026-12-28) ou 'end' (depois do último exercício)
 const caliAt = (c) => c.at || 'start';
 const caliOfDayAt = (dow, at) => caliOfDay(dow).filter((c) => caliAt(c) === at);
 function caliLevel(key) { const c = CALI_BY[key]; return Math.max(0, Math.min(((db && db.cali) || {})[key] || 0, c.levels.length - 1)); }
@@ -877,16 +882,32 @@ function caliOverlap(c, ex) {
   if (!m) return 0;
   return c.muscles.includes(m) ? 1 : (c.sec || []).includes(m) ? 0.5 : 0;
 }
-// Séries de calistenia (do dia) que cansam o músculo deste exercício; setsOf(c) = séries feitas/planeadas.
-// Só a que vem ANTES dos exercícios: o L-sit, no fim do treino, já não cansa nenhum.
-function caliPrior(dow, name, setsOf = (c) => caliLvl(c.key).sets) {
-  const ex = LIB[name] || RETIRED[name];
-  return caliOfDayAt(dow, 'start').reduce((t, c) => t + caliOverlap(c, ex) * setsOf(c), 0);
+// Depois de quantos exercícios entra a calistenia do meio do treino (null = não há nesse dia)
+const caliPressPos = (dow, slots) => { const c = caliOfDayAt(dow, 'press')[0]; return c ? caliPos(c, slots.map((s) => s.name)) : null; };
+// Quantos exercícios do treino vêm antes desta calistenia (names = exercícios do dia, por ordem)
+function caliPos(c, names) {
+  const at = caliAt(c);
+  if (at === 'start') return 0;
+  if (at === 'end') return names.length;
+  const i = names.findIndex((n) => { const e = LIB[n] || RETIRED[n] || {}; return e.type === 'Composto' && (e.muscles || [])[0] === 'chest'; });
+  return i >= 0 ? i + 1 : Math.min(1, names.length); // sem press de peito: depois do 1.º exercício, nunca a frio
+}
+// Séries de calistenia que cansam o músculo do exercício i; setsOf(c) = séries feitas/planeadas.
+// Só a que vem ANTES dele: os dips não cansam o press que os antecede, nem o L-sit (no fim) nenhum.
+function caliPrior(dow, names, i, setsOf = (c) => caliLvl(c.key).sets) {
+  const ex = LIB[names[i]] || RETIRED[names[i]];
+  return caliOfDay(dow).filter((c) => caliAt(c) !== 'end' && caliPos(c, names) <= i).reduce((t, c) => t + caliOverlap(c, ex) * setsOf(c), 0);
+}
+// E ao contrário: séries do músculo principal da calistenia feitas antes dela no treino
+// (ex. dips depois de 4 séries de press de peito = 4)
+function caliBefore(c, names, setsOf) {
+  const n = caliPos(c, names), ex = { muscles: [c.muscles[0]] };
+  return names.slice(0, n).reduce((t, x, j) => t + overlapOf(LIB[x] || RETIRED[x], ex) * setsOf(j), 0);
 }
 const caliMet = (lvl, vals) => vals.length >= lvl.sets && vals.every((v) => v >= lvl.target);
-function caliRecord(key, date, level, vals, posture = false) {
+function caliRecord(key, date, level, vals, posture = false, prior = 0) {
   const log = ((db.caliLog ||= {})[key] ||= []).filter((x) => x.date !== date);
-  if (vals.length) log.push({ date, level, sets: vals, met: caliMet(caliLvl(key, level), vals), ...(posture ? { posture: true } : {}) });
+  if (vals.length) log.push({ date, level, sets: vals, met: caliMet(caliLvl(key, level), vals), ...(posture ? { posture: true } : {}), ...(prior ? { prior } : {}) });
   log.sort((a, b) => a.date.localeCompare(b.date));
   db.caliLog[key] = log;
 }
@@ -947,7 +968,7 @@ function weeklyVolume(plan, dows = [1, 2, 3, 4, 5]) {
     for (const s of plan.days[dow] || []) {
       for (const [g, c] of Object.entries(exerciseVolume(s.name))) v[g] += c * (s.sets || 0);
     }
-    // Calistenia antes do treino: conta no volume (dips = peito + tríceps, L-sit = core…)
+    // Calistenia: conta no volume (dips = peito + tríceps, L-sit = core…)
     for (const cl of caliOfDay(dow)) for (const [g, c] of Object.entries(caliCredit(cl))) v[g] += c * caliLvl(cl.key).sets;
   }
   return v;
@@ -1399,11 +1420,11 @@ function swapForDropset(plan, prev, dow) {
   return false;
 }
 // Peso mínimo do equipamento (o mais leve que a máquina/polia/halteres permite).
-// Por defeito 2,5 kg em máquinas e polias e 1 kg nos halteres; editável no exercício.
+// Por defeito 2,5 kg (também nos halteres: o mais leve do Monteiro, 2026-12-28); editável no exercício.
 function minWeight(name) {
   const v = (db.minW || {})[name];
   if (v !== undefined && v !== null) return v;
-  return (LIB[name] || {}).equip === 'Halteres' ? 1 : 2.5;
+  return 2.5;
 }
 // Peso de trabalho conhecido (sugerido ou o último usado); null se nunca foi feito
 function knownWeight(name) {
@@ -1456,6 +1477,7 @@ function dropPlate(prevW) {
   const target = (prevW * DROP_PCT) / 2;
   return DROP_PLATES.filter((p) => 2 * p < prevW).sort((a, b) => Math.abs(a - target) - Math.abs(b - target) || b - a)[0] || null;
 }
+const isLightDb = (name, w) => (LIB[name] || {}).equip === 'Halteres' && w > 0 && w <= 2 * minWeight(name);
 // Peso do drop a partir do peso anterior: -25%, arredondado, sempre mais leve
 function dropWeight(name, prevW) {
   if (!prevW || prevW <= 0) return null;
@@ -1463,6 +1485,9 @@ function dropWeight(name, prevW) {
     const p = dropPlate(prevW), left = p ? Math.round((prevW - 2 * p) * 100) / 100 : 0;
     return left > 0 && left >= minWeight(name) - 1e-9 ? left : null;
   }
+  // Halteres leves (até ao dobro do mais leve, ex. 5 kg): −25% não existe, por isso o drop vai
+  // direto para o halter mais leve (5 → 2,5 kg) e não há 2.º drop
+  if (isLightDb(name, prevW)) return prevW > minWeight(name) ? minWeight(name) : null;
   const step = dropStep(name, prevW * (1 - DROP_PCT));
   let w = Math.round((prevW * (1 - DROP_PCT)) / step) * step;
   if (w >= prevW) w = prevW - step;
@@ -1630,6 +1655,7 @@ function getPlan(idx) {
   if (idx >= planIndex() && db.plans[idx].rules === 14) migrateRules14(idx);
   if (idx >= planIndex() && db.plans[idx].rules === 15) migrateRules15(idx);
   if (idx >= planIndex() && db.plans[idx].rules === 16) migrateRules16(idx);
+  if (idx >= planIndex() && db.plans[idx].rules === 17) migrateRules17(idx);
   if (idx >= planIndex() && (db.plans[idx].rules !== RULES_VERSION || (!planIsValid(db.plans[idx]) && db.plans[idx].lax !== laxKey()))) refreshPlanRules(idx);
   if (idx >= planIndex() && planNames(db.plans[idx]).some((n) => !usableName(n))) { swapUnavailable(idx); save(); }
   if (!db.plans[idx].warmup || (idx >= planIndex() && db.plans[idx].routinesV !== ROUTINES_VERSION)) { // planos antigos
@@ -1690,7 +1716,42 @@ function migrateRules15(idx) {
 // Regras 16 → 17 (2026-12-22): 2.º dropset da terça e da sexta nos gémeos. O resto fica igual.
 function migrateRules16(idx) {
   for (const dow of [2, 5]) addCalfDrop(db.plans[idx], dow);
-  db.plans[idx].rules = RULES_VERSION;
+  db.plans[idx].rules = 17; // a seguir, migrateRules17
+  save();
+}
+// Regras 17 → 18 (2026-12-28): os dips na barra passam para logo a seguir ao press de peito
+// e contam no máximo de 18 séries do Push; ombro lateral com no máximo 3 séries (a que sobra
+// vai para outro exercício do dia, o isolamento de peito primeiro). Os exercícios ficam iguais.
+function migrateRules17(idx) {
+  const plan = db.plans[idx];
+  const probs = (d) => dayProblems(d, plan.days[d]).length + volumeProblems(plan).length;
+  for (const d of [1, 2, 3, 4, 5]) {
+    const day = plan.days[d] || [];
+    const before = day.map((s) => s.sets).join();
+    let spare = 0;
+    for (const s of day) if (isLateral(exOf(s)) && s.sets > MAX_LATERAL) { spare += s.sets - MAX_LATERAL; s.sets = MAX_LATERAL; }
+    const inside = caliOfDayAt(d, 'press').reduce((t, c) => t + caliLvl(c.key).sets, 0);
+    const total = () => day.reduce((t, s) => t + s.sets, 0) + inside;
+    while (inside && total() > MAX_SETS) { // reforços antigos: tira ao que tem mais séries, nunca à força
+      const s = day.filter((x) => x.role !== 'forca' && x.sets > 3).sort((a, b) => b.sets - a.sets)[0];
+      if (!s) break;
+      s.sets--;
+    }
+    const takers = day.filter((s) => s.role !== 'forca' && !isLateral(exOf(s))).sort((a, b) => isChestIso(exOf(b)) - isChestIso(exOf(a)) || a.sets - b.sets);
+    for (const s of takers) {
+      while (spare > 0 && s.sets < 4 && total() < MAX_SETS) {
+        const n = probs(d);
+        s.sets++;
+        if (probs(d) > n) { s.sets--; break; }
+        spare--;
+      }
+    }
+    if (d !== 3 && day.map((s) => s.sets).join() === before) continue;
+    // Treino por começar: pesos sugeridos de novo, com a nova ordem (o resto do rascunho fica)
+    for (const dr of Object.values(db.drafts)) if (dr.dow === d && planIndex(dr.date) === idx && !draftStarted(dr)) dr.entries = [];
+  }
+  plan.rules = RULES_VERSION;
+  if (plan.lax) plan.lax = laxKey();
   save();
 }
 // Guarda o tipo de máquina e passa os dropsets que deixaram de caber (ou voltaram a caber)
@@ -2261,7 +2322,7 @@ function badDayApply(s) {
 // «Afinal foi normal»: volta ao estado que esta sessão deu (se nada mudou entretanto)
 function badDayUndo(s) {
   for (const [name, p] of Object.entries(s.prog || {})) if (sameJson(db.exercises[name], p.b)) setExState(name, p.a);
-  for (const k of s.cali || []) caliRecord(k.key, s.date, k.level, k.sets, k.posture);
+  for (const k of s.cali || []) caliRecord(k.key, s.date, k.level, k.sets, k.posture, k.prior);
 }
 // reasons = chave(s) de BAD_REASONS (uma ou lista); vazio/null tira a etiqueta
 function setSessionBad(s, reasons) {
@@ -2422,8 +2483,8 @@ function getDraft(iso, dow) {
       return ex;
     }
     // Peso sugerido conforme o contexto (o que vem antes no treino de hoje)
-    // Calistenia antes do treino (dips, L-sit, pull-ups explosivos) também cansa estes músculos
-    const cp = caliPrior(dow, slot.name);
+    // Calistenia feita antes deste exercício (pull-ups explosivos, dips a seguir ao press) também cansa
+    const cp = caliPrior(dow, names, i);
     const sug = contextSuggestion(slot.name, priorSets(names, i, (j) => slots[j].sets) + cp, cp);
     let startW = sug.w ?? '';
     if (startW !== '' && mod.wFactor !== 1 && startW > 0) startW = roundEquip(slot.name, startW * mod.wFactor);
@@ -2459,7 +2520,7 @@ function finishWorkout(draft) {
   // Contexto: posição no treino e séries dos mesmos músculos feitas antes
   const names = draft.entries.map((e) => e.exercise);
   const doneSets = draft.entries.map((e) => e.sets.filter((s) => s.done && !s.warm).length);
-  // Calistenia feita antes do treino: entra no histórico, na progressão por níveis e na fadiga
+  // Calistenia: entra no histórico, na progressão por níveis e na fadiga
   const caliDone = caliOfDay(draft.dow).map((c) => {
     const st = (draft.cali || {})[c.key];
     const vals = st ? caliVals(st) : [];
@@ -2477,13 +2538,16 @@ function finishWorkout(draft) {
     const drops = (e.drops || []).filter((d) => d.done).map((d) => ({ w: num(d.w) ?? 0, r: num(d.r) ?? 0 }));
     // Os drops ficam no histórico mas não contam para a progressão nem para os recordes
     entries.push({ slotId: e.slotId, exercise: e.exercise, role: slot.role, repMin: slot.repMin, repMax: slot.repMax, planned: e.sets.length, sets,
-      pos: i + 1, prior: priorSets(names, i, (j) => doneSets[j]) + caliPrior(draft.dow, e.exercise, caliSetsDone),
-      ...(caliPrior(draft.dow, e.exercise, caliSetsDone) ? { cali: caliPrior(draft.dow, e.exercise, caliSetsDone) } : {}),
+      pos: i + 1, prior: priorSets(names, i, (j) => doneSets[j]) + caliPrior(draft.dow, names, i, caliSetsDone),
+      ...(caliPrior(draft.dow, names, i, caliSetsDone) ? { cali: caliPrior(draft.dow, names, i, caliSetsDone) } : {}),
       ...(warm.length ? { warm } : {}), ...(drops.length ? { drops } : {}) });
   });
   const cali = caliDone.filter((x) => x.vals.length).map(({ c, st, vals, lvl }) => {
-    caliRecord(c.key, draft.date, st.level, vals, st.posture);
-    return { key: c.key, title: c.title, level: st.level, name: lvl.name, unit: lvl.unit, target: lvl.target, sets: vals, met: caliMet(lvl, vals), ...(st.posture ? { posture: true } : {}) };
+    const prior = caliBefore(c, names, (j) => doneSets[j]); // ex. dips depois do press de peito
+    caliRecord(c.key, draft.date, st.level, vals, st.posture, prior);
+    // after = quantos exercícios feitos vieram antes (para a ordem no resumo)
+    const after = caliAt(c) === 'press' ? entries.filter((e) => e.pos <= caliPos(c, names)).length : undefined;
+    return { key: c.key, title: c.title, level: st.level, name: lvl.name, unit: lvl.unit, target: lvl.target, sets: vals, met: caliMet(lvl, vals), ...(st.posture ? { posture: true } : {}), ...(prior ? { prior } : {}), ...(after !== undefined ? { after } : {}) };
   });
   if (!entries.length && !cali.length) return null;
 
@@ -2990,11 +3054,13 @@ function renderTreino() {
 
   const draft = getDraft(iso, dow);
   const plan = getPlan(planIndex(iso));
+  const pressAt = caliPressPos(dow, slots); // dips na barra: logo a seguir ao 1.º press de peito
   view.innerHTML = `<div class="chips">${chips}</div>${banners}${overrideNote(dow, iso)}${checkinCard(draft)}<div class="card bad-card">${badDayBox('draft', draft.bad)}</div>${todayCard}
     <button class="btn btn-block sum-open" data-action="summary">📋 Resumo do dia</button>
     ${warmupCard(plan.warmup[dow] || [], draft)}
     ${caliCard(dow, draft, 'start')}
-    ${slots.map((slot, i) => exerciseCard(slot, draft.entries[i], i === firstStrengthIndex(slots) ? draft : null, { draft, slots })).join('')}
+    ${slots.map((slot, i) => exerciseCard(slot, draft.entries[i], i === firstStrengthIndex(slots) ? draft : null, { draft, slots })
+      + (i + 1 === pressAt ? caliCard(dow, draft, 'press') : '')).join('')}
     ${caliCard(dow, draft, 'end')}
     ${stretchCard(plan.stretch[dow] || [], draft)}
     ${CARDIO_DAYS.includes(dow) ? cardioCard(draft) : ''}
@@ -3176,20 +3242,43 @@ function caliBlock(key, st, ctx, iso) {
     ${hint}${rows}${stt.next ? postureRow(lvl, st, 'cali-posture', data) : ''}${last}
   </div>`;
 }
+// Série de aproximação da calistenia (dips): à parte, não conta no histórico nem na meta
+function caliRamp(c, draft) {
+  if (!c.ramp) return '';
+  const done = !!(draft.caliRamp || {})[c.key];
+  return `<div class="ramp">
+    <div class="ramp-h"><b>Série de aproximação</b> · à parte, não conta no histórico</div>
+    <div class="ramp-row ${done ? 'done' : ''}">
+      <span class="ramp-pct">1 ×</span><span class="ramp-w">${esc(c.ramp.name)} × ${esc(c.ramp.reps)}</span>
+      <button class="check" data-action="cali-ramp" data-key="${c.key}" aria-label="Marcar aproximação">✓</button>
+    </div>
+  </div>`;
+}
+// Fadiga: hoje vem depois de mais trabalho do mesmo músculo do que da última vez
+function caliCtxNote(c, draft) {
+  const last = caliStatus(c.key).last;
+  if (!last) return '';
+  const prior = caliBefore(c, draft.entries.map((e) => e.exercise), (j) => draft.entries[j].sets.length), ref = last.prior || 0;
+  if (prior - ref < CTX_GAP) return '';
+  return `<div class="hint hint-ctx">Hoje vem depois de mais trabalho de ${(MUSCLE_PT[c.muscles[0]] || '').toLowerCase()} (${fmtKg(prior)} séries antes; da última vez ${fmtKg(ref)}). É normal fazeres menos reps do que da última vez.</div>`;
+}
 function caliCard(dow, draft, at = 'start') {
   const list = caliOfDayAt(dow, at);
   if (!list.length) return '';
   const sets = list.reduce((t, c) => t + caliLvl(c.key).sets, 0);
-  const txt = at === 'end'
+  const txt = at === 'press'
+    ? `Logo a seguir ao 1.º press de peito, já quente: é a 2.ª pressão de hoje. Conta no volume semanal e os pesos sugeridos a seguir já têm em conta este cansaço. Descanso ~${CALI_REST} s entre séries.`
+    : at === 'end'
     ? `No fim, depois do último exercício e antes dos alongamentos: assim o core e os flexores da anca chegam frescos ${dow === 5 ? 'ao agachamento' : 'aos exercícios de pernas'}. É o core de hoje e conta no volume semanal. Descanso ~${CALI_REST} s entre séries.`
     : `Logo depois do aquecimento, antes do treino. Conta no volume semanal e os pesos sugeridos a seguir já têm em conta este cansaço. Descanso ~${CALI_REST} s entre séries.`;
-  return `<div class="card routine-card cali-card cali-${at}"><div class="row"><h2 style="margin:0">🤸 Calistenia${at === 'end' ? ' · no fim' : ''}</h2><span class="spacer"></span><span class="tag">${sets} séries · ~${caliMinutes(dow, at)} min</span></div>
+  return `<div class="card routine-card cali-card cali-${at}"><div class="row"><h2 style="margin:0">🤸 Calistenia${at === 'end' ? ' · no fim' : at === 'press' ? ' · 2.ª pressão' : ''}</h2><span class="spacer"></span><span class="tag">${sets} séries · ~${caliMinutes(dow, at)} min</span></div>
     <p class="small muted" style="margin:4px 0 6px">${txt}</p>
+    ${at === 'press' ? list.map((c) => caliRamp(c, draft) + caliCtxNote(c, draft)).join('') : ''}
     ${list.map((c) => caliBlock(c.key, caliState(draft, c.key), 'gym', draft.date)).join('<hr class="cali-hr">')}
   </div>`;
 }
 function caliMinutes(dow, at = null) {
-  const secs = (at ? caliOfDayAt(dow, at) : caliOfDay(dow)).reduce((t, c) => { const l = caliLvl(c.key); return t + l.sets * ((l.unit === 's' ? l.target : 20) + CALI_REST); }, 0);
+  const secs = (at ? caliOfDayAt(dow, at) : caliOfDay(dow)).reduce((t, c) => { const l = caliLvl(c.key); return t + l.sets * ((l.unit === 's' ? l.target : 20) + CALI_REST) + (c.ramp ? 30 + CALI_REST : 0); }, 0);
   return Math.max(1, Math.round(secs / 60));
 }
 // Fim de semana (separador Noite): pino contra a parede, ~10 min antes da rotina da noite
@@ -3383,13 +3472,19 @@ function dropSuggestions(slot, entry, last) {
   const d2 = dropWeight(slot.name, num(entry.drops[0].w) ?? d1);
   return [d1, d2];
 }
+// Sem 2.º drop: depois do 1.º já estás no peso mínimo do equipamento
+function onlyOneDrop(slot, entry, last) {
+  const [d1, d2] = dropSuggestions(slot, entry, last);
+  return !!(num(entry.drops[0].w) ?? d1) && d2 === null && !entry.drops[1].done;
+}
+const oneDropNote = (slot) => `Só 1 drop: ${fmtKg(minWeight(slot.name))} kg é o mais leve que há${(LIB[slot.name] || {}).equip === 'Halteres' ? ' em halteres' : ' nesta máquina/polia'}.`;
 // Texto por baixo de cada drop: −25% ou, em máquinas de discos, o disco a tirar de cada lado
 function dropLabels(slot, entry, last) {
   const tail = [', até perto da falha', ''], pre = ['Drop 1 · ', 'Drop 2 · opcional, '];
   const sug = dropSuggestions(slot, entry, last);
   const ls = entry.sets[entry.sets.length - 1];
   const from = [num(ls.w) ?? (last && last.sets[entry.sets.length - 1] ? last.sets[entry.sets.length - 1].w : null), num(entry.drops[0].w) ?? sug[0]];
-  return pre.map((t, k) => t + (isPlateMachine(slot.name) && sug[k] ? `tira ${fmtKg((from[k] - sug[k]) / 2)} kg de cada lado` : k ? 'mais −25%' : '−25%') + tail[k]);
+  return pre.map((t, k) => t + (isPlateMachine(slot.name) && sug[k] ? `tira ${fmtKg((from[k] - sug[k]) / 2)} kg de cada lado` : sug[k] && isLightDb(slot.name, from[k]) ? `halter mais leve (${fmtKg(sug[k])} kg)` : k ? 'mais −25%' : '−25%') + tail[k]);
 }
 function dropRows(slot, entry, last) {
   const sug = dropSuggestions(slot, entry, last);
@@ -3398,10 +3493,10 @@ function dropRows(slot, entry, last) {
   if (base && sug[0] === null) {
     return `<div class="drop-note">Hoje <b>sem dropset</b>: ${fmtKg(base)} kg − 25% fica abaixo do peso mínimo do equipamento (${fmtKg(minWeight(slot.name))} kg). Faz a última série normal, perto da falha.</div>`;
   }
-  const labels = dropLabels(slot, entry, last);
+  const labels = dropLabels(slot, entry, last), one = onlyOneDrop(slot, entry, last);
   const rows = entry.drops.map((d, k) => {
     const ld = last && last.drops && last.drops[k];
-    return `<div class="set drop ${d.done ? 'done' : ''}" data-slot="${slot.id}" data-drop="${k}">
+    return `<div class="set drop ${d.done ? 'done' : ''}" data-slot="${slot.id}" data-drop="${k}" ${k && one ? 'hidden' : ''}>
       <span class="n">↘</span>
       <div class="inp"><input type="text" inputmode="decimal" data-field="w" value="${esc(d.w)}" placeholder="${sug[k] ? kgStr(sug[k]) : '0'}" aria-label="Peso drop ${k + 1}"><span>kg</span></div>
       <div class="inp"><input type="text" inputmode="numeric" data-field="r" value="${esc(d.r)}" placeholder="${ld ? ld.r : ''}" aria-label="Repetições drop ${k + 1}"><span>reps</span></div>
@@ -3409,7 +3504,7 @@ function dropRows(slot, entry, last) {
       <div class="last"><span data-drop-label>${labels[k]}</span>${ld ? ` · última vez ${fmtKg(ld.w)} kg × ${ld.r}` : ''}</div>
     </div>`;
   }).join('');
-  return `<div class="drop-note"><b>Dropset</b> na última série: logo a seguir, sem descanso entre os drops, só o tempo de mudar o peso.${isPlateMachine(slot.name) ? '<br>💡 Prepara os discos mais pequenos por fora para tirar rápido.' : ''}</div>${rows}`;
+  return `<div class="drop-note"><b>Dropset</b> na última série: logo a seguir, sem descanso${one ? '' : ' entre os drops'}, só o tempo de mudar o peso.${isPlateMachine(slot.name) ? '<br>💡 Prepara os discos mais pequenos por fora para tirar rápido.' : ''}</div>${rows}<div class="drop-note" data-one-drop ${one ? '' : 'hidden'}>${oneDropNote(slot)}</div>`;
 }
 // Atualiza os pesos sugeridos dos drops quando mudas o peso
 function refreshDropHints(card, slot, entry) {
@@ -3417,6 +3512,10 @@ function refreshDropHints(card, slot, entry) {
   const sug = dropSuggestions(slot, entry, lastPerformance(slot.name)), labels = dropLabels(slot, entry, lastPerformance(slot.name));
   sug.forEach((w, k) => { const inp = card.querySelector(`.set[data-drop="${k}"] [data-field="w"]`); if (inp) inp.placeholder = w ? kgStr(w) : '0';
     const lb = card.querySelector(`.set[data-drop="${k}"] [data-drop-label]`); if (lb) lb.textContent = labels[k]; });
+  const one = onlyOneDrop(slot, entry, lastPerformance(slot.name));
+  const second = card.querySelector('.set[data-drop="1"]'), note = card.querySelector('[data-one-drop]');
+  if (second) second.hidden = one;
+  if (note) note.hidden = !one;
 }
 
 // =====================================================================
@@ -3677,6 +3776,8 @@ function renderPlano() {
   const days = [1, 2, 3, 4, 5].map((d) => {
     const slots = plan.days[d];
     const sets = slots.reduce((t, x) => t + x.sets, 0);
+    const caliLine = (at) => (!caliOfDayAt(d, at).length ? '' : `<p class="small cali-plan">🤸 ${at === 'end' ? 'No fim do treino (antes dos alongamentos)' : at === 'press' ? 'Logo a seguir ao 1.º press de peito (2.ª pressão)' : 'Antes do treino'}: ${caliOfDayAt(d, at).map((c) => `<b>${esc(c.title)}</b> (nível ${lvlNo(c.levels, caliLevel(c.key))}: ${esc(caliLvl(c.key).name)}, ${caliDose(caliLvl(c.key))})`).join(' · ')} · +${caliOfDayAt(d, at).reduce((t, c) => t + caliLvl(c.key).sets, 0)} séries, ~${caliMinutes(d, at)} min</p>`);
+    const pressAt = caliPressPos(d, slots);
     const items = slots.map((slot, i) => `
       <details class="ex-edit">
         <summary><span class="role ${ROLES[slot.role].cls}">${ROLES[slot.role].label[0]}</span><span class="nm">${esc(slot.name)}</span>${slot.drop ? '<span class="tag tag-drop">↘</span>' : ''}<span class="tag">${slot.sets}×${slot.repMin}–${slot.repMax}</span></summary>
@@ -3699,10 +3800,10 @@ function renderPlano() {
           <button class="btn btn-sm" data-action="exclude-ex" data-name="${esc(slot.name)}">🚫 Não tenho</button>
           <button class="btn btn-sm btn-danger" data-action="delete-ex" data-dow="${d}" data-i="${i}">Apagar</button>
         </div>
-      </details>`).join('');
+      </details>${i + 1 === pressAt ? caliLine('press') : ''}`).join('');
     return `<div class="card">
       <div class="row"><h2 style="margin:0">${DIAS[d]} · ${DAY_NAMES[d]}</h2><span class="spacer"></span><span class="small muted">${slots.length} ex. · ${sets} séries · ≈${estimateMinutes(slots)} min</span></div>
-      ${['start', 'end'].filter((at) => caliOfDayAt(d, at).length).map((at) => `<p class="small cali-plan">🤸 ${at === 'end' ? 'No fim do treino (antes dos alongamentos)' : 'Antes do treino'}: ${caliOfDayAt(d, at).map((c) => `<b>${esc(c.title)}</b> (nível ${lvlNo(c.levels, caliLevel(c.key))}: ${esc(caliLvl(c.key).name)}, ${caliDose(caliLvl(c.key))})`).join(' · ')} · +${caliOfDayAt(d, at).reduce((t, c) => t + caliLvl(c.key).sets, 0)} séries, ~${caliMinutes(d, at)} min</p>`).join('')}
+      ${caliLine('start')}${caliLine('end')}
       ${items}
       <button class="btn btn-sm" style="margin-top:10px" data-action="add-ex" data-dow="${d}">+ Adicionar exercício</button>
     </div>`;
@@ -3856,7 +3957,9 @@ function daySummary(dow, iso = todayIso()) {
     const notes = done.entries.filter((e) => (db.notes[e.exercise] || '').trim()).map((e) => ({ name: e.exercise, text: db.notes[e.exercise].trim() }));
     const caliRow = (k) => ({ name: `${k.title}: ${k.name}`, text: `${k.sets.join(', ')} ${k.unit === 's' ? 's' : 'reps'}${k.met ? ' (meta ✓)' : ''}${k.posture ? ' (postura ✓)' : ''}` });
     const atEnd = (k) => CALI_BY[k.key] && caliAt(CALI_BY[k.key]) === 'end';
-    rows.unshift(...(done.cali || []).filter((k) => !atEnd(k)).map(caliRow));
+    // Dips a seguir ao press (after); os registos antigos, de antes do treino, não têm after
+    for (const k of (done.cali || []).filter((x) => x.after)) rows.splice(k.after, 0, caliRow(k));
+    rows.unshift(...(done.cali || []).filter((k) => !atEnd(k) && !k.after).map(caliRow));
     rows.push(...(done.cali || []).filter(atEnd).map(caliRow));
     const bad = done.bad ? badText(done.bad) : null;
     return { ...head, done: true, rows, prs: bad ? [] : done.prs || [], changes: bad ? [] : done.changes || [], notes, bad };
@@ -3870,7 +3973,9 @@ function daySummary(dow, iso = todayIso()) {
     const kg = bw ? (w > 0 ? `corpo +${fmtKg(w)} kg` : 'peso do corpo') : w ? `${fmtKg(w)} kg` : '1.ª vez';
     return { name: slot.name, target: `${slot.sets}×${slot.repMin}–${slot.repMax}${repUnit(slot.name) === 's' ? ' s' : ''}`, kg, rir: isHold(slot.name) ? 'por tempo' : `RIR ${rirText(slot.role, en.rirPlus || 0)}`, drop: !!en.drops };
   });
-  const caliRow = (c) => { const l = caliLvl(c.key); return { name: `${c.title}: ${l.name}`, target: `${l.sets}×${l.target}${l.unit === 's' ? ' s' : ''}`, kg: 'peso do corpo', rir: `calistenia, nível ${lvlNo(c.levels, caliLevel(c.key))}${caliAt(c) === 'end' ? ', no fim' : ''}`, drop: false }; };
+  const caliRow = (c) => { const l = caliLvl(c.key); return { name: `${c.title}: ${l.name}`, target: `${l.sets}×${l.target}${l.unit === 's' ? ' s' : ''}`, kg: 'peso do corpo', rir: `calistenia, nível ${lvlNo(c.levels, caliLevel(c.key))}${caliAt(c) === 'end' ? ', no fim' : caliAt(c) === 'press' ? ', 2.ª pressão' : ''}`, drop: false }; };
+  const pressRows = caliOfDayAt(dow, 'press').map((c) => ({ ...caliRow(c), rir: `${caliRow(c).rir}${c.ramp ? `, antes 1 aproximação de ${c.ramp.reps}` : ''}` }));
+  if (pressRows.length) rows.splice(caliPressPos(dow, slots), 0, ...pressRows);
   rows.unshift(...caliOfDayAt(dow, 'start').map(caliRow));
   rows.push(...caliOfDayAt(dow, 'end').map(caliRow));
   return { ...head, done: false, rows, bad: draft.bad ? badText(draft.bad) : null };
@@ -4069,7 +4174,7 @@ main.addEventListener('click', (ev) => {
         if (d[f] === '' && inp.placeholder) { d[f] = inp.placeholder; inp.value = d[f]; }
       }
       // Entre drops não há descanso; só depois do último drop vem o descanso para o próximo exercício
-      if (k === entry.drops.length - 1) startTimer(db.settings.rest[slot.role] || 90, 'Próx. exercício');
+      if (k === entry.drops.length - 1 || onlyOneDrop(slot, entry, lastPerformance(slot.name))) startTimer(db.settings.rest[slot.role] || 90, 'Próx. exercício');
       else { stopTimer(); toast('↘ Agora o 2.º drop (opcional): muda o peso e vai'); }
     }
     row.classList.toggle('done', d.done);
@@ -4225,6 +4330,12 @@ main.addEventListener('click', (ev) => {
     if (st.sets.some((y) => !y.done)) startTimer(CALI_REST, 'Descanso calistenia');
     else if (ctx === 'gym') startTimer(90, 'Próx. exercício');
     return;
+  }
+  if (a === 'cali-ramp') {
+    const d = getDraft(iso, ui.dow), key = el.dataset.key;
+    (d.caliRamp ||= {})[key] = !d.caliRamp[key];
+    if (d.caliRamp[key]) { unlockAudio(); startTimer(CALI_REST, 'Descanso aproximação'); }
+    save(); render(); return;
   }
   if (a === 'cali-posture') {
     const { key, ctx } = el.dataset, st = caliState(caliHolder(ctx, el.dataset.iso), key);

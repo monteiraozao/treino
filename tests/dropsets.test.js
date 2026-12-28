@@ -175,7 +175,7 @@ const check = (cond, msg) => { console.log(`${cond ? '✓' : '✗'} ${msg}`); if
       db.machine = {}; save();
       return out;
     });
-    check(q.mig.rules === 17 && q.mig.same, 'Plano em curso: mesmos exercícios, ordem e séries, só mudam os dropsets');
+    check(q.mig.rules === 18 && q.mig.same, 'Plano em curso: mesmos exercícios, ordem e séries, só mudam os dropsets');
     check(q.mig.tue === q.mig.lastCurl, `Terça: dropset no último leg curl (${q.mig.tue})`);
     check(/Leg Extension/.test(q.mig.fri), `Sexta: dropset na leg extension (${q.mig.fri})`);
     check(q.ask === 2 && q.unknown.join() === q.mig.lastCurl, 'Máquina sem resposta: o cartão pergunta e o dropset já aparece');

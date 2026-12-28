@@ -164,6 +164,10 @@ const CARDIO_MACHINES = ['Passadeira inclinada', 'Bicicleta', 'Elíptica'];
 //   alongamentos (o L-sit cansa o core e os flexores da anca, que fazem
 //   falta no agachamento). Conta no volume, mas não na fadiga de nenhum
 //   exercício (já não vem nada depois). Substitui o core desse dia.
+//   at: 'press' = logo a seguir ao 1.º press de peito (os dips na barra, 2026-12-28):
+//   nunca a frio, é a 2.ª pressão do dia e conta nas 15–18 séries do treino.
+//   Cansa os exercícios seguintes, mas não o press. ramp = 1 série de aproximação
+//   antes, à parte (não conta no histórico).
 //   days = dias da semana (0 = domingo).
 //   needs = só desbloqueia quando essa progressão estiver no último nível.
 //   posture (num nível) = o que tens de manter. Só deixa subir desse nível
@@ -181,7 +185,8 @@ const CALI = [
     ],
   },
   {
-    key: 'mu_push', title: 'Muscle-up · empurrar', gym: true, days: [3], muscles: ['chest', 'triceps'], sec: ['shoulders'], dips: true, where: 'Barra direita',
+    key: 'mu_push', title: 'Muscle-up · empurrar', gym: true, at: 'press', days: [3], muscles: ['chest', 'triceps'], sec: ['shoulders'], dips: true, where: 'Barra direita',
+    ramp: { name: 'Flexões ou dips assistidos', reps: '10–15' },
     levels: [
       { name: 'Dips na barra direita', sets: 3, target: 8, unit: 'reps', desc: 'Em cima de uma barra direita (barra de elevações baixa ou Smith), mãos à largura dos ombros, corpo um pouco inclinado à frente. Desce até a barra chegar perto da barriga e empurra até esticar os braços.' },
       { name: 'Dips na barra com transição', sets: 3, target: 5, unit: 'reps', desc: 'Começa por cima da barra, braços esticados. Desce até o peito chegar à barra, com os cotovelos para trás (como na saída do muscle-up), e volta a empurrar até esticar.' },

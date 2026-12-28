@@ -98,7 +98,7 @@ async function open(browser, day) {
         allLast: [1, 2, 3, 4, 5].every((dw) => p.days[dw].filter((s) => s.drop).every((s) => dropIsLast(p.days[dw], s))),
       };
     });
-    check(m.rules === 17 && m.same && m.valid, `Plano em curso: regras 17, os mesmos exercícios, válido (seg: ${m.oldMon.join(' → ')}  ⇒  ${m.mon.join(' → ')})`);
+    check(m.rules === 18 && m.same && m.valid, `Plano em curso: regras 18, os mesmos exercícios, válido (seg: ${m.oldMon.join(' → ')}  ⇒  ${m.mon.join(' → ')})`);
     check(!m.pullDrops.includes(m.firstPull) && m.pullDrops.length >= 1 && m.allLast, `Dropset da ${m.firstPull} (seguida de remada) passou para: ${m.pullDrops.join(', ')}`);
 
     // ---------------- 4. Fadiga/contexto com a nova ordem ----------------
